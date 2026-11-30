@@ -209,6 +209,7 @@ gh pr create --base main
 | 20 | `school_web_demo_cleanup.sql` | ลบบัญชีทดลองหมดอายุอัตโนมัติทุกวัน 03:00 น. (`cleanup_expired_demo_accounts`, ต้องเปิด pg_cron) + ปิด LINE ของโรงเรียนทดลอง |
 | 21 | `teachers_citizen_id.sql` | เลขบัตรประชาชนบุคลากร (สำหรับล็อกอินด้วยเลขบัตร + รหัสผ่าน): ตาราง `TeacherCitizenIds` แยกจาก `Teachers` (อ่านได้เฉพาะเจ้าของ / แอดมินโรงเรียน / super admin), `is_valid_thai_citizen_id()`, `set_teacher_citizen_id()` · ไม่แตะตารางเดิมของระบบวันลา |
 | 22 | `teachers_citizen_login.sql` | ตารางกันเดาของการล็อกอินด้วยเลขบัตร (`CitizenLoginAttempts`, เลขบัตรเก็บเป็น sha256) · ใช้คู่กับ Edge Function `citizen-login` |
+| 23 | `teachers_citizen_only_login.sql` | เข้าด้วยเลขบัตรอย่างเดียว (ไม่ใช้รหัสผ่าน, ระบบใหม่เท่านั้น): สวิตช์รายโรงเรียน `SchoolCitizenLoginSettings` (ค่าเริ่มต้นปิด, `set_citizen_only_login()`), `citizen_only_login_allowed()` (แอดมิน / ผู้บริหาร / super admin ต้องใส่รหัสผ่านเสมอ), ประวัติ `CitizenLoginLog` · ⚠️ ใครรู้เลขบัตรเข้าแทนครูได้ |
 
 ตั้งแต่ไฟล์ 10 เป็นต้นไป ไฟล์ SQL ใหม่ทุกไฟล์จบด้วย `insert into "SchemaMigrations"(name) values ('<ไฟล์>.sql') on conflict do nothing;` · ดูว่ารันอะไรไปแล้ว: `select * from "SchemaMigrations" order by applied_at;`
 

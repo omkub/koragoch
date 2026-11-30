@@ -36,6 +36,11 @@ class _LoginScreenState extends State<LoginScreen> {
       MediaQuery.of(context).size.width < _newSystemMaxWidth;
   bool get _citizenMode => !_preferUsername && _isNewSystemScreen;
 
+  // เลขบัตร: เริ่มด้วยเลขบัตรอย่างเดียว — server ตอบ need_password (แอดมิน /
+  // ผู้บริหาร / โรงเรียนยังไม่เปิดสวิตช์) จึงขึ้นช่องรหัสผ่าน
+  bool _needPassword = false;
+  bool get _showPassword => !_citizenMode || _needPassword;
+
   /// โลโก้โรงเรียนที่จำไว้จากการล็อกอินครั้งก่อน (null = ไอคอนกลาง)
   String? _savedLogo;
 
@@ -148,8 +153,12 @@ class _LoginScreenState extends State<LoginScreen> {
       Map<String, dynamic>? userData;
 
       if (citizenMode) {
-        if (citizenId.isEmpty || password.isEmpty) {
-          _showError('กรอกเลขบัตรประชาชนและรหัสผ่าน');
+        if (citizenId.isEmpty) {
+          _showError('กรอกเลขบัตรประชาชน');
+          return;
+        }
+        if (_needPassword && password.isEmpty) {
+          _showError('กรอกรหัสผ่าน');
           return;
         }
         final problem = CitizenIdService.problem(citizenId);
@@ -161,8 +170,19 @@ class _LoginScreenState extends State<LoginScreen> {
         // ได้ session แล้วผ่านด่านที่เหลือเหมือนล็อกอินชื่อผู้ใช้ทุกอย่าง
         try {
           final res = await supabase.functions.invoke('citizen-login',
-              body: {'citizen_id': citizenId, 'password': password});
+              body: {
+                'citizen_id': citizenId,
+                'password': _needPassword ? password : '',
+              });
           final data = Map<String, dynamic>.from(res.data as Map);
+          if (data['need_password'] == true) {
+            final wasAsking = _needPassword;
+            if (mounted) setState(() => _needPassword = true);
+            _showError(wasAsking
+                ? 'เลขบัตรประชาชนหรือรหัสผ่านไม่ถูกต้อง'
+                : 'บัญชีนี้ต้องใส่รหัสผ่าน กรุณากรอกรหัสผ่านแล้วกดเข้าสู่ระบบอีกครั้ง');
+            return;
+          }
           await supabase.auth.setSession(data['refresh_token'] as String);
           username = (data['username'] ?? '').toString();
         } on FunctionException catch (e) {
@@ -866,6 +886,10 @@ class _LoginScreenState extends State<LoginScreen> {
               controller: _citizenController,
               keyboardType: TextInputType.number,
               onChanged: (v) {
+                if (_needPassword) {
+                  setState(() => _needPassword = false);
+                  _passwordController.clear();
+                }
                 final f = CitizenIdService.format(v);
                 if (f != v) {
                   _citizenController.value = TextEditingValue(
@@ -907,27 +931,30 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
             style: GoogleFonts.sarabun(color: Colors.black),
           ),
-          const SizedBox(height: 20), // 📏 ลดช่องว่างลงครับ
-          _buildFieldLabel('รหัสผ่าน'),
-          const SizedBox(height: 6),
-          TextField(
-            controller: _passwordController,
-            obscureText: true,
-            onSubmitted: (_) => _login(),
-            decoration: InputDecoration(
-              hintText: '••••••••',
-              prefixIcon: const Icon(Icons.lock_outline,
-                  size: 20, color: Color(0xFF94A3B8)),
-              filled: true,
-              fillColor: const Color(0xFFF8FAFC),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide.none,
+          if (_showPassword) ...[
+            const SizedBox(height: 20), // 📏 ลดช่องว่างลงครับ
+            _buildFieldLabel('รหัสผ่าน'),
+            const SizedBox(height: 6),
+            TextField(
+              controller: _passwordController,
+              obscureText: true,
+              autofocus: _citizenMode,
+              onSubmitted: (_) => _login(),
+              decoration: InputDecoration(
+                hintText: '••••••••',
+                prefixIcon: const Icon(Icons.lock_outline,
+                    size: 20, color: Color(0xFF94A3B8)),
+                filled: true,
+                fillColor: const Color(0xFFF8FAFC),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide.none,
+                ),
+                contentPadding: const EdgeInsets.symmetric(vertical: 14),
               ),
-              contentPadding: const EdgeInsets.symmetric(vertical: 14),
+              style: GoogleFonts.sarabun(color: Colors.black),
             ),
-            style: GoogleFonts.sarabun(color: Colors.black),
-          ),
+          ],
           const SizedBox(height: 12),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1022,7 +1049,10 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _toggleLoginMode() async {
-    setState(() => _preferUsername = !_preferUsername);
+    setState(() {
+      _preferUsername = !_preferUsername;
+      _needPassword = false;
+    });
     final prefs = await SharedPreferences.getInstance();
     if (_preferUsername) {
       await prefs.setString('login_mode', 'username');

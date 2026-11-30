@@ -1,7 +1,12 @@
 /**
  * Edge Function: citizen-login
  * ============================================================
- * ล็อกอิน "ระบบใหม่" ด้วยเลขบัตรประชาชน + รหัสผ่าน
+ * ล็อกอิน "ระบบใหม่" ด้วยเลขบัตรประชาชน + รหัสผ่าน หรือเลขบัตรอย่างเดียว
+ *
+ * เลขบัตรอย่างเดียว (ไม่ส่ง password): ได้เมื่อ citizen_only_login_allowed() = true
+ *   (โรงเรียนเปิดสวิตช์ + ไม่ใช่แอดมิน / ผู้บริหาร / super admin) — ไม่ได้ = ตอบ
+ *   { need_password: true } ให้หน้าล็อกอินขอรหัสผ่านต่อ (ตอบแบบเดียวกันแม้ไม่มีเลขบัตรนี้)
+ *   ทุกครั้งที่เข้าสำเร็จบันทึกใน CitizenLoginLog (teachers_citizen_only_login.sql)
  * เรียกจากหน้าล็อกอินของ web (central/) และ app มือถือแบบใหม่ โดยยังไม่ล็อกอิน
  * ระบบเดิม (ชื่อผู้ใช้ + รหัสผ่าน) ไม่เปลี่ยน — บัญชีเดียวกัน แค่หาบัญชีจากเลขบัตร
  *
@@ -53,6 +58,32 @@ function isValidCitizenId(d: string): boolean {
   return (11 - (sum % 11)) % 10 === Number(d[12]);
 }
 
+/** ชื่ออุปกรณ์อ่านง่ายจาก user-agent เช่น "(Android · Chrome)" */
+function deviceLabel(ua: string): string {
+  const os = /iPhone|iPad/.test(ua)
+    ? 'iPhone/iPad'
+    : /Android/.test(ua)
+      ? 'Android'
+      : /Windows/.test(ua)
+        ? 'Windows'
+        : /Mac OS/.test(ua)
+          ? 'Mac'
+          : '';
+  const browser = /Edg\//.test(ua)
+    ? 'Edge'
+    : /Line\//.test(ua)
+      ? 'LINE'
+      : /Chrome\//.test(ua)
+        ? 'Chrome'
+        : /Safari\//.test(ua)
+          ? 'Safari'
+          : /Firefox\//.test(ua)
+            ? 'Firefox'
+            : '';
+  const parts = [os, browser].filter(Boolean);
+  return parts.length ? `(${parts.join(' · ')})` : '';
+}
+
 async function sha256(text: string): Promise<string> {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return Array.from(new Uint8Array(buf))
@@ -76,7 +107,8 @@ Deno.serve(async (req) => {
   if (!isValidCitizenId(citizenId)) {
     return reply(400, { error: 'เลขบัตรประชาชนไม่ถูกต้อง (ต้องเป็นตัวเลข 13 หลัก)' });
   }
-  if (!password) return reply(400, { error: 'กรุณากรอกรหัสผ่าน' });
+  // ไม่ส่งรหัสผ่าน = ขอเข้าด้วยเลขบัตรอย่างเดียว (ดู citizen_only_login_allowed)
+  const passwordless = password === '';
 
   const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
     auth: { autoRefreshToken: false, persistSession: false },
@@ -124,37 +156,114 @@ Deno.serve(async (req) => {
     return reply(401, { error: GENERIC_FAIL });
   };
 
+  /**
+   * ขอรหัสผ่านเพิ่ม — ตอบ 200 แบบเดียวกันทุกกรณี (ไม่มีเลขบัตรนี้ / แอดมิน / ผู้บริหาร /
+   * โรงเรียนยังไม่เปิดสวิตช์) เพื่อไม่ให้ใช้ตรวจว่าเลขบัตรไหนมีในระบบ
+   * นับเป็นครั้งที่ผิดเฉพาะกรณีไม่มีเลขบัตรนี้ (กันไล่เลข) — แอดมินกดซ้ำไม่โดนล็อก
+   */
+  const needPassword = async (countAsFail: boolean) => {
+    if (countAsFail) {
+      await admin.from('CitizenLoginAttempts').insert({ citizen_hash: citizenHash, ip });
+    }
+    return reply(200, { need_password: true });
+  };
+
   // ── หาบัญชี ─────────────────────────────────────────────
   const { data: link } = await admin
     .from('TeacherCitizenIds')
     .select('id_user')
     .eq('citizen_id', citizenId)
     .maybeSingle();
-  if (!link) return await fail();
+  if (!link) return passwordless ? await needPassword(true) : await fail();
 
   const { data: teacher } = await admin
     .from('Teachers')
-    .select('id_user, username, auth_uid')
+    .select('id_user, id_school, username, auth_uid')
     .eq('id_user', link.id_user)
     .maybeSingle();
-  if (!teacher?.auth_uid) return await fail();
+  if (!teacher?.auth_uid) return passwordless ? await needPassword(true) : await fail();
 
   const { data: authUser } = await admin.auth.admin.getUserById(teacher.auth_uid as string);
   const email = authUser?.user?.email;
-  if (!email) return await fail();
+  if (!email) return passwordless ? await needPassword(true) : await fail();
 
-  // ── sign in ตามปกติ (Supabase Auth ตรวจรหัสผ่าน) ───────────
   const anon = createClient(SUPABASE_URL, ANON_KEY, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
-  const { data: signed, error: signErr } = await anon.auth.signInWithPassword({ email, password });
-  if (signErr || !signed.session) return await fail();
+
+  let session: { access_token: string; refresh_token: string } | null = null;
+
+  if (passwordless) {
+    // ── เลขบัตรอย่างเดียว: ต้องผ่าน citizen_only_login_allowed ────
+    //    (ปฏิบัติงานอยู่ + โรงเรียนเปิดสวิตช์ + ไม่ใช่แอดมิน / ผู้บริหาร / super admin)
+    const { data: allowed, error: allowErr } = await admin.rpc('citizen_only_login_allowed', {
+      p_id_user: teacher.id_user,
+    });
+    if (allowErr || allowed !== true) return await needPassword(false);
+
+    // สร้าง session โดยไม่ใช้รหัสผ่าน: ออก magic link ฝั่งเซิร์ฟเวอร์แล้วยืนยันทันที
+    // (ไม่ได้ส่งอีเมลจริง — อีเมลบัญชีเป็น @leave.local)
+    const { data: linkData, error: linkErr } = await admin.auth.admin.generateLink({
+      type: 'magiclink',
+      email,
+    });
+    const tokenHash = linkData?.properties?.hashed_token;
+    if (linkErr || !tokenHash) {
+      return reply(500, { error: 'เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่' });
+    }
+    const { data: verified, error: verifyErr } = await anon.auth.verifyOtp({
+      token_hash: tokenHash,
+      type: 'magiclink',
+    });
+    if (verifyErr || !verified.session) {
+      return reply(500, { error: 'เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่' });
+    }
+    session = verified.session;
+  } else {
+    // ── เลขบัตร + รหัสผ่าน: sign in ตามปกติ (Supabase Auth ตรวจรหัสผ่าน) ──
+    const { data: signed, error: signErr } = await anon.auth.signInWithPassword({ email, password });
+    if (signErr || !signed.session) return await fail();
+    session = signed.session;
+  }
 
   await admin.from('CitizenLoginAttempts').delete().eq('citizen_hash', citizenHash);
 
+  const userAgent = (req.headers.get('user-agent') ?? '').slice(0, 300);
+
+  // เข้าด้วยเลขบัตรอย่างเดียวจาก "อุปกรณ์ที่ไม่เคยเข้า" → แจ้งเจ้าของบัญชี
+  // (กระดิ่ง + Push ไปทุกเครื่องของเจ้าของ ผ่าน AppNotifications → trigger push-notify)
+  // ให้รู้ตัวถ้ามีคนรู้เลขบัตรแล้วเข้าแทน · LINE รายคนยังไม่มี (LINE ส่งได้แค่กลุ่มโรงเรียน)
+  if (passwordless) {
+    const { count: seen } = await admin
+      .from('CitizenLoginLog')
+      .select('id', { count: 'exact', head: true })
+      .eq('id_user', teacher.id_user)
+      .eq('user_agent', userAgent);
+    if ((seen ?? 0) === 0) {
+      await admin.from('AppNotifications').insert({
+        id_school: teacher.id_school,
+        recipient_id: teacher.id_user,
+        type: 'citizen_login_new_device',
+        title: 'มีการเข้าใช้บัญชีของคุณจากอุปกรณ์ใหม่',
+        body:
+          `เข้าด้วยเลขบัตรประชาชน ${deviceLabel(userAgent)}` +
+          ' — ถ้าไม่ใช่คุณ กด "ออกจากระบบทุกเครื่อง" ที่หน้าโปรไฟล์ แล้วแจ้งแอดมินโรงเรียน',
+      });
+    }
+  }
+
+  // บันทึกประวัติ (ยังไม่ได้รัน teachers_citizen_only_login.sql = ข้ามไป)
+  await admin.from('CitizenLoginLog').insert({
+    id_user: teacher.id_user,
+    id_school: teacher.id_school,
+    method: passwordless ? 'citizen_only' : 'citizen_password',
+    ip,
+    user_agent: userAgent,
+  });
+
   return reply(200, {
-    access_token: signed.session.access_token,
-    refresh_token: signed.session.refresh_token,
+    access_token: session.access_token,
+    refresh_token: session.refresh_token,
     username: teacher.username,
     id_user: teacher.id_user,
   });

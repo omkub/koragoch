@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { CalendarDays, ExternalLink, Plus, Power, Trash2 } from 'lucide-react';
 import { supabase } from '../supabase';
 import AcademicSettingsSection from './AcademicSettingsSection';
+import CitizenLoginSettingsPanel from './CitizenLoginSettingsPanel';
 import {
   fetchLeaveSpecialDates,
   formatThaiDateShort,
@@ -196,6 +197,8 @@ export default function SchoolSettingsPage({
         canEdit={canEdit}
         onUpdated={onReload}
       />
+
+      <CitizenLoginSettingsPanel schoolId={schoolId} canEdit={canEdit} />
 
       {/* Read-Only Holidays & Special Working Days from Leave System */}
       <section className="surface-card p-6">

@@ -25,7 +25,20 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { navigateToLeaveApp, supabase, type Access } from '../supabase';
+import { clearAllSsoSessions, navigateToLeaveApp, supabase, type Access } from '../supabase';
+
+/** ออกจากระบบทุกเครื่อง (ทุก session ของบัญชีนี้) — ใช้เมื่อสงสัยว่ามีคนรู้เลขบัตรแล้วเข้าแทน */
+function signOutEverywhere() {
+  if (
+    !window.confirm(
+      'ออกจากระบบทุกเครื่องที่ใช้บัญชีนี้อยู่ (มือถือ / คอม / แท็บอื่น)?\nทุกเครื่องต้องเข้าสู่ระบบใหม่',
+    )
+  ) {
+    return;
+  }
+  clearAllSsoSessions();
+  supabase.auth.signOut({ scope: 'global' });
+}
 import type { DivisionIconName, DivisionWithModules } from './mapping';
 import type { SchoolBasic } from './types';
 
@@ -506,6 +519,13 @@ export default function UnifiedShell({
             <LogOut className="h-4 w-4" strokeWidth={1.6} />
           </button>
         </div>
+        <button
+          type="button"
+          onClick={signOutEverywhere}
+          className="mt-1.5 w-full rounded-lg px-2.5 py-1 text-left text-[11px] font-medium text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600"
+        >
+          ออกจากระบบทุกเครื่อง
+        </button>
       </div>
     </div>
   );

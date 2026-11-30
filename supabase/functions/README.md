@@ -167,7 +167,9 @@ supabase functions deploy admin-users
 - หาบัญชีจาก `TeacherCitizenIds` → `Teachers.auth_uid` → อีเมลบัญชี Auth แล้ว sign in ตามปกติ คืน `access_token` / `refresh_token`
 - กันเดา: เลขบัตรเดียวกันผิด 5 ครั้ง / 15 นาที · IP เดียวกัน 20 ครั้ง / 15 นาที (`CitizenLoginAttempts`)
 - ไม่ผ่านทุกกรณีตอบ "เลขบัตรประชาชนหรือรหัสผ่านไม่ถูกต้อง" เหมือนกัน
-- ต้องรัน `teachers_citizen_id.sql` และ `teachers_citizen_login.sql` ก่อน
+- **เลขบัตรอย่างเดียว** (ไม่ส่ง `password`): ได้เมื่อ `citizen_only_login_allowed()` (โรงเรียนเปิดสวิตช์ + ไม่ใช่แอดมิน / ผู้บริหาร / super admin) สร้าง session ด้วย magic link ฝั่งเซิร์ฟเวอร์ — ไม่ได้ = ตอบ `{ need_password: true }` (ตอบเหมือนกันแม้ไม่มีเลขบัตรนี้)
+- เข้าสำเร็จทุกครั้งบันทึกใน `CitizenLoginLog`
+- ต้องรัน `teachers_citizen_id.sql`, `teachers_citizen_login.sql`, `teachers_citizen_only_login.sql` ก่อน
 
 ```powershell
 npx supabase@2 functions deploy citizen-login --no-verify-jwt --project-ref uziajblqlbrvqmxvizsi
