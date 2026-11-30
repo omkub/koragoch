@@ -364,7 +364,8 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
   }
 
   Future<void> _logout() async {
-    bool? confirm = await showDialog<bool>(
+    // 'here' = ออกเฉพาะเครื่องนี้ · 'all' = ออกทุกเครื่อง (ใช้เมื่อสงสัยว่ามีคนเข้าแทน)
+    final String? choice = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -374,15 +375,21 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
             style: GoogleFonts.sarabun(fontSize: 14)),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context, false),
+              onPressed: () => Navigator.pop(context, null),
               child:
                   Text("ยกเลิก", style: GoogleFonts.sarabun(color: Colors.grey))),
+          TextButton(
+              onPressed: () => Navigator.pop(context, 'all'),
+              child: Text("ออกจากระบบทุกเครื่อง",
+                  style: GoogleFonts.sarabun(
+                      color: AppColors.negative,
+                      fontWeight: FontWeight.w600))),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.negative,
                 shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12))),
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () => Navigator.pop(context, 'here'),
             child: Text("ยืนยัน",
                 style: GoogleFonts.sarabun(
                     color: Colors.white, fontWeight: FontWeight.w600)),
@@ -391,12 +398,14 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
       ),
     );
 
-    if (confirm == true) {
+    if (choice != null) {
       final prefs = await SharedPreferences.getInstance();
       await _clearSessionPrefs(prefs);
 
       try {
-        await Supabase.instance.client.auth.signOut();
+        await Supabase.instance.client.auth.signOut(
+            scope:
+                choice == 'all' ? SignOutScope.global : SignOutScope.local);
       } catch (e) {
         debugPrint('⚠️  ออกจากระบบ Supabase ไม่สำเร็จ: $e');
       }

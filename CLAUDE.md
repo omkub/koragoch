@@ -52,6 +52,14 @@
 - **ไม่มีตารางสิทธิ์ใหม่** — สิทธิ์ทั้งหมดเก็บในตาราง `Permissions` เดิม `(id_school, id_role, menu_id, status)` ด้วย `menu_id` พิเศษ (ดูค่าคงที่ใน `schoolPackage.ts` / `roleModulePermissions.ts`) เพื่อผ่าน RLS เดิมได้ทันที ห้ามใช้ `menu_id` ชนกับเมนูของ app
 - ตัวกันสิทธิ์จริงคือ RLS ในฐานข้อมูล ฝั่งเว็บแค่ซ่อนเมนู
 
+## ล็อกอินด้วยเลขบัตรประชาชน (ระบบใหม่เท่านั้น)
+
+- ระบบใหม่ = web (`central/`) + app จอแคบ < 1100px · app PC ใช้ชื่อผู้ใช้ + รหัสผ่านเหมือนเดิม
+- เลขบัตรเก็บใน `TeacherCitizenIds` แยกจาก `Teachers` (ห้ามย้ายเข้า `Teachers` — ทุกคนในโรงเรียนอ่านแถว `Teachers` ได้) · เขียนผ่าน `set_teacher_citizen_id()` · ตัวตรวจเลขมี 3 ที่ต้องตรงกัน: `is_valid_thai_citizen_id` (SQL), `citizenId.ts`, `citizen_id_service.dart`
+- Edge Function `citizen-login`: เลขบัตร + รหัสผ่าน หรือเลขบัตรอย่างเดียว (`citizen_only_login_allowed`: โรงเรียนเปิดสวิตช์ `SchoolCitizenLoginSettings` + **ไม่ใช่แอดมิน 22 / ผู้บริหาร 24 / super admin**) ไม่ผ่าน = `{ need_password: true }` · ประวัติ `CitizenLoginLog` · เข้าจากอุปกรณ์ใหม่แจ้งเจ้าของผ่าน `AppNotifications`
+- ⚠️ เลขบัตรอย่างเดียว = ใครรู้เลขบัตรเข้าแทนได้ (เจ้าของรับทราบ) — ห้ามผ่อนเงื่อนไขแอดมิน / ผู้บริหาร · สวิตช์ค่าเริ่มต้นปิด ตั้งที่ `/school/settings/general`
+- SQL: `teachers_citizen_id.sql` · `teachers_citizen_login.sql` · `teachers_citizen_only_login.sql`
+
 ## SSO ระหว่าง app ↔ web (2 ทาง)
 
 ทั้งสองอยู่โดเมนเดียวกัน (`rbp-chanikarnn.web.app` และ `/central/`) ใช้ Supabase Auth ชุดเดียวกัน

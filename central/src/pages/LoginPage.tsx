@@ -37,6 +37,12 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(() => takeDeletedUserNotice());
   const [busy, setBusy] = useState(false);
+  /**
+   * เลขบัตร: เริ่มด้วยเลขบัตรอย่างเดียว — server ตอบ need_password (แอดมิน / ผู้บริหาร /
+   * โรงเรียนยังไม่เปิดสวิตช์) จึงขึ้นช่องรหัสผ่าน · แก้เลขบัตรแล้วกลับไปไม่มีช่องรหัส
+   */
+  const [needPassword, setNeedPassword] = useState(false);
+  const showPassword = mode === 'username' || needPassword;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -50,7 +56,7 @@ export default function LoginPage() {
       setBusy(true);
       // citizen-login หาบัญชีจากเลขบัตรแล้ว sign in ให้ (supabase/functions/citizen-login)
       const { data, error: fnError } = await supabase.functions.invoke('citizen-login', {
-        body: { citizen_id: cleanCitizenId(citizenId), password },
+        body: { citizen_id: cleanCitizenId(citizenId), password: needPassword ? password : '' },
       });
       let message: string | null = null;
       if (fnError) {
@@ -61,6 +67,12 @@ export default function LoginPage() {
           /* ใช้ข้อความกลาง */
         }
         setError(message ?? 'เลขบัตรประชาชนหรือรหัสผ่านไม่ถูกต้อง');
+        setBusy(false);
+        return;
+      }
+      if (data?.need_password) {
+        setNeedPassword(true);
+        setError(needPassword ? 'เลขบัตรประชาชนหรือรหัสผ่านไม่ถูกต้อง' : 'กรุณากรอกรหัสผ่านเพื่อเข้าสู่ระบบ');
         setBusy(false);
         return;
       }
@@ -89,6 +101,7 @@ export default function LoginPage() {
 
   function setMode(next: LoginMode) {
     setModeState(next);
+    setNeedPassword(false);
     setError(null);
     try {
       window.localStorage.setItem(LOGIN_MODE_KEY, next);
@@ -110,7 +123,9 @@ export default function LoginPage() {
           </h1>
           <p className="mt-1 text-xs text-slate-500">
             {mode === 'citizen'
-              ? 'ใช้เลขบัตรประชาชน และรหัสผ่านเดียวกับระบบวันลาของโรงเรียน'
+              ? needPassword
+                ? 'บัญชีนี้ต้องใส่รหัสผ่านเดียวกับระบบวันลาของโรงเรียน'
+                : 'กรอกเลขบัตรประชาชนเพื่อเข้าสู่ระบบ'
               : 'ใช้ชื่อผู้ใช้และรหัสผ่านเดียวกับระบบวันลาของโรงเรียน'}
           </p>
         </div>
@@ -123,7 +138,14 @@ export default function LoginPage() {
                 value={citizenId}
                 inputMode="numeric"
                 placeholder="x-xxxx-xxxxx-xx-x"
-                onChange={(e) => setCitizenId(formatCitizenId(e.target.value))}
+                onChange={(e) => {
+                  const next = formatCitizenId(e.target.value);
+                  if (next !== citizenId) {
+                    setNeedPassword(false);
+                    setPassword('');
+                  }
+                  setCitizenId(next);
+                }}
                 autoComplete="username"
                 autoFocus
                 required
@@ -142,17 +164,20 @@ export default function LoginPage() {
               />
             </Field>
           )}
-          <Field label="รหัสผ่าน (Password)">
-            <input
-              className="input"
-              type="password"
-              value={password}
-              placeholder="กรอกรหัสผ่าน"
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="current-password"
-              required
-            />
-          </Field>
+          {showPassword && (
+            <Field label="รหัสผ่าน (Password)">
+              <input
+                className="input"
+                type="password"
+                value={password}
+                placeholder="กรอกรหัสผ่าน"
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+                autoFocus={mode === 'citizen'}
+                required
+              />
+            </Field>
+          )}
           {error && <div className="alert-error">{error}</div>}
           <button
             type="submit"
