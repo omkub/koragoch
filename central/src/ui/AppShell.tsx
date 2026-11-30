@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { supabase } from '../supabase';
+import { clearAllSsoSessions, supabase } from '../supabase';
 import {
   IconChat,
   IconClock,
@@ -180,7 +180,11 @@ function Sidebar({ isSuper, onNavigate }: { isSuper: boolean; onNavigate?: () =>
         <button
           type="button"
           className="flex items-center gap-3 rounded-xl px-3 py-2 text-left text-[13px] font-medium text-red-600 transition-colors hover:bg-red-50"
-          onClick={() => supabase.auth.signOut()}
+          onClick={() => {
+            // ล้าง session ของ app ด้วย — ไม่งั้นเปิด app ครั้งหน้าจะเข้าอัตโนมัติจาก session ที่ค้าง
+            clearAllSsoSessions();
+            supabase.auth.signOut();
+          }}
         >
           <IconLogout />
           <span>ออกจากระบบ</span>

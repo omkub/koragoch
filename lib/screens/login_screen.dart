@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'dart:convert';
 import 'responsive_layout.dart';
+import '../services/citizen_id_service.dart';
 import '../services/firebase_service.dart'; // 🛡️ นำเข้า FirebaseService ครับ 🥇🏆
 import '../utils/school_info.dart';
 import '../utils/staff_status.dart';
@@ -25,6 +26,16 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _isLoading = false;
   bool _rememberMe = false;
 
+  // ระบบใหม่ (จอแคบ < 1100 = มือถือแบบใหม่) ล็อกอินด้วยเลขบัตรประชาชน + รหัสผ่าน
+  // เป็นค่าเริ่มต้น สลับกลับไปชื่อผู้ใช้ได้ · จอกว้าง (app PC) ใช้ชื่อผู้ใช้แบบเดิมเสมอ
+  static const double _newSystemMaxWidth = 1100;
+  bool _preferUsername = false;
+  final TextEditingController _citizenController = TextEditingController();
+
+  bool get _isNewSystemScreen =>
+      MediaQuery.of(context).size.width < _newSystemMaxWidth;
+  bool get _citizenMode => !_preferUsername && _isNewSystemScreen;
+
   /// โลโก้โรงเรียนที่จำไว้จากการล็อกอินครั้งก่อน (null = ไอคอนกลาง)
   String? _savedLogo;
 
@@ -38,14 +49,20 @@ class _LoginScreenState extends State<LoginScreen> {
   void dispose() {
     _usernameController.dispose();
     _passwordController.dispose();
+    _citizenController.dispose();
     super.dispose();
   }
 
   Future<void> _loadSavedCredentials() async {
     final prefs = await SharedPreferences.getInstance();
+    if (mounted && prefs.getString('login_mode') == 'username') {
+      setState(() => _preferUsername = true);
+    }
     final rememberMe = prefs.getBool('remember_me') ?? false;
     if (!rememberMe) return;
 
+    _citizenController.text =
+        CitizenIdService.format(prefs.getString('saved_citizen_id') ?? '');
     _usernameController.text = prefs.getString('saved_username') ?? '';
     _passwordController.text = prefs.getString('saved_password') ?? '';
     // เครื่องที่จำการเข้าระบบไว้ ขึ้นโลโก้โรงเรียนของบัญชีนั้นเลย
@@ -123,12 +140,42 @@ class _LoginScreenState extends State<LoginScreen> {
       // ยังคงอ่านตาราง Teachers เพื่อเอาสิทธิ์/สถานะรีเซ็ตรหัสมาใช้เหมือนเดิม
       final supabase = Supabase.instance.client;
 
-      final String username = _usernameController.text.trim();
+      final bool citizenMode = _citizenMode;
+      final String citizenId = CitizenIdService.clean(_citizenController.text);
+      String username = _usernameController.text.trim();
       final String password = _passwordController.text.trim();
       bool loginSuccess = false;
       Map<String, dynamic>? userData;
 
-      if (username.isEmpty || password.isEmpty) {
+      if (citizenMode) {
+        if (citizenId.isEmpty || password.isEmpty) {
+          _showError('กรอกเลขบัตรประชาชนและรหัสผ่าน');
+          return;
+        }
+        final problem = CitizenIdService.problem(citizenId);
+        if (problem != null) {
+          _showError('เลขบัตรประชาชน: $problem');
+          return;
+        }
+        // ระบบใหม่: Edge Function citizen-login หาบัญชีจากเลขบัตรแล้ว sign in ให้
+        // ได้ session แล้วผ่านด่านที่เหลือเหมือนล็อกอินชื่อผู้ใช้ทุกอย่าง
+        try {
+          final res = await supabase.functions.invoke('citizen-login',
+              body: {'citizen_id': citizenId, 'password': password});
+          final data = Map<String, dynamic>.from(res.data as Map);
+          await supabase.auth.setSession(data['refresh_token'] as String);
+          username = (data['username'] ?? '').toString();
+        } on FunctionException catch (e) {
+          final details = e.details;
+          final msg = details is Map ? details['error']?.toString() : null;
+          _showError(msg ?? 'เลขบัตรประชาชนหรือรหัสผ่านไม่ถูกต้อง');
+          return;
+        } catch (e) {
+          debugPrint('ℹ️  citizen-login: $e');
+          _showError('เลขบัตรประชาชนหรือรหัสผ่านไม่ถูกต้อง');
+          return;
+        }
+      } else if (username.isEmpty || password.isEmpty) {
         _showError('กรอกชื่อผู้ใช้และรหัสผ่าน');
         return;
       }
@@ -141,16 +188,18 @@ class _LoginScreenState extends State<LoginScreen> {
       //
       // ทางถอยเดิมที่เทียบกับคอลัมน์ password ตรง ๆ ถูกตัดออกแล้ว
       // Supabase Auth (bcrypt) คือทางเดียวที่ใช้ตรวจรหัสผ่าน
-      try {
-        await supabase.auth.signInWithPassword(
-          email: FirebaseService.authEmailForUsername(username),
-          password: password,
-        );
-      } on AuthException catch (e) {
-        debugPrint('ℹ️  Supabase Auth ปฏิเสธ: ${e.message}');
-        _showError('ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง\n'
-            'ถ้าเพิ่งกดแจ้งลืมรหัสผ่าน กรุณารอรหัสชั่วคราวจากแอดมินก่อนนะครับ');
-        return;
+      if (!citizenMode) {
+        try {
+          await supabase.auth.signInWithPassword(
+            email: FirebaseService.authEmailForUsername(username),
+            password: password,
+          );
+        } on AuthException catch (e) {
+          debugPrint('ℹ️  Supabase Auth ปฏิเสธ: ${e.message}');
+          _showError('ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง\n'
+              'ถ้าเพิ่งกดแจ้งลืมรหัสผ่าน กรุณารอรหัสชั่วคราวจากแอดมินก่อนนะครับ');
+          return;
+        }
       }
 
       // 🛡️ [ด่านตรวจที่ 1.5] บุคลากรที่ลาออก/เกษียณ/ย้ายแล้ว เข้าระบบไม่ได้
@@ -254,10 +303,14 @@ class _LoginScreenState extends State<LoginScreen> {
           await prefs.setBool('remember_me', true);
           await prefs.setString('saved_username', username);
           await prefs.setString('saved_password', password);
+          if (citizenMode) {
+            await prefs.setString('saved_citizen_id', citizenId);
+          }
         } else {
           await prefs.remove('remember_me');
           await prefs.remove('saved_username');
           await prefs.remove('saved_password');
+          await prefs.remove('saved_citizen_id');
         }
 
         await prefs.setBool('isLoggedIn', true);
@@ -806,8 +859,38 @@ class _LoginScreenState extends State<LoginScreen> {
             const SizedBox(height: 32), // 📏 ลดช่องว่างลงครับ
           ] else
             const SizedBox(height: 10),
-          _buildFieldLabel('ชื่อผู้ใช้งาน'),
-          const SizedBox(height: 6),
+          if (_citizenMode) ...[
+            _buildFieldLabel('เลขบัตรประชาชน'),
+            const SizedBox(height: 6),
+            TextField(
+              controller: _citizenController,
+              keyboardType: TextInputType.number,
+              onChanged: (v) {
+                final f = CitizenIdService.format(v);
+                if (f != v) {
+                  _citizenController.value = TextEditingValue(
+                      text: f,
+                      selection: TextSelection.collapsed(offset: f.length));
+                }
+              },
+              decoration: InputDecoration(
+                hintText: 'x-xxxx-xxxxx-xx-x',
+                prefixIcon: const Icon(Icons.badge_outlined,
+                    size: 20, color: Color(0xFF94A3B8)),
+                filled: true,
+                fillColor: const Color(0xFFF8FAFC),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide.none,
+                ),
+                contentPadding: const EdgeInsets.symmetric(vertical: 14),
+              ),
+              style: GoogleFonts.sarabun(color: Colors.black),
+            ),
+          ] else
+            _buildFieldLabel('ชื่อผู้ใช้งาน'),
+          if (!_citizenMode) const SizedBox(height: 6),
+          if (!_citizenMode)
           TextField(
             controller: _usernameController,
             decoration: InputDecoration(
@@ -914,12 +997,38 @@ class _LoginScreenState extends State<LoginScreen> {
                     ],
                   ),
           ),
+          if (_isNewSystemScreen)
+            Center(
+              child: TextButton(
+                onPressed: _toggleLoginMode,
+                child: Text(
+                  _citizenMode
+                      ? 'เข้าด้วยชื่อผู้ใช้ (แบบเดิม)'
+                      : 'เข้าด้วยเลขบัตรประชาชน',
+                  style: GoogleFonts.sarabun(
+                    color: const Color(0xFF1E293B),
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+            ),
           // ติดตั้งลงเครื่อง (ซ่อนเองถ้าเปิดจากแอปที่ติดตั้งแล้ว)
           const SizedBox(height: 12),
           const InstallAppButton(),
         ],
       ),
     );
+  }
+
+  Future<void> _toggleLoginMode() async {
+    setState(() => _preferUsername = !_preferUsername);
+    final prefs = await SharedPreferences.getInstance();
+    if (_preferUsername) {
+      await prefs.setString('login_mode', 'username');
+    } else {
+      await prefs.remove('login_mode');
+    }
   }
 
   Widget _buildFieldLabel(String t) {

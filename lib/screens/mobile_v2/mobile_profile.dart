@@ -16,6 +16,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../services/citizen_id_service.dart';
 import '../../services/firebase_service.dart';
 import '../login_screen.dart';
 import '../personnel_screen.dart';
@@ -49,6 +50,9 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
   final TextEditingController _phoneController = TextEditingController();
   final TextEditingController _fullNameController = TextEditingController();
   final TextEditingController _usernameController = TextEditingController();
+  // เลขบัตรประชาชน (ตาราง TeacherCitizenIds) — ใช้ล็อกอินระบบใหม่
+  final TextEditingController _citizenController = TextEditingController();
+  String _originalCitizen = '';
 
   String? _selectedAcademicStanding;
   String? _selectedDepartment;
@@ -69,6 +73,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
     _phoneController.dispose();
     _fullNameController.dispose();
     _usernameController.dispose();
+    _citizenController.dispose();
     super.dispose();
   }
 
@@ -188,10 +193,32 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
         if (mounted) setState(() => _isLoading = false);
       }
     }
+    await _loadCitizenId();
+  }
+
+  int? get _myIdUser => int.tryParse('${_teacherData?['id_user'] ?? ''}');
+
+  Future<void> _loadCitizenId() async {
+    final id = _myIdUser;
+    if (id == null) return;
+    final value = await CitizenIdService.fetch(id);
+    if (!mounted) return;
+    setState(() {
+      _originalCitizen = CitizenIdService.clean(value);
+      _citizenController.text = CitizenIdService.format(value);
+    });
   }
 
   Future<void> _saveProfile() async {
     if (_teacherData == null) return;
+
+    final citizenProblem = CitizenIdService.problem(_citizenController.text);
+    if (citizenProblem != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('เลขบัตรประชาชน: $citizenProblem'),
+          backgroundColor: AppColors.negative));
+      return;
+    }
 
     try {
       final docId = _teacherData!['docId'] ?? _teacherData!['id'];
@@ -207,6 +234,12 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
       };
 
       await _firebaseService.updateTeacherById(docId, newData);
+
+      final citizen = CitizenIdService.clean(_citizenController.text);
+      if (citizen != _originalCitizen && _myIdUser != null) {
+        await CitizenIdService.save(_myIdUser!, citizen);
+        _originalCitizen = citizen;
+      }
 
       final prefs = await SharedPreferences.getInstance();
       final updatedData = {..._teacherData!, ...newData};
@@ -655,6 +688,15 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
             isEdit: _isEditing,
             keyboardType: TextInputType.phone,
           ),
+          const SizedBox(height: 14),
+          _buildInfoItem(
+            Icons.badge_outlined,
+            "เลขบัตรประชาชน",
+            _citizenController,
+            isEdit: _isEditing,
+            keyboardType: TextInputType.number,
+            displayText: CitizenIdService.mask(_citizenController.text),
+          ),
         ],
       ),
     );
@@ -881,7 +923,10 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
   }
 
   Widget _buildInfoItem(IconData icon, String label, TextEditingController ctrl,
-      {bool isEdit = false, TextInputType keyboardType = TextInputType.text}) {
+      {bool isEdit = false,
+      TextInputType keyboardType = TextInputType.text,
+      String? displayText}) {
+    final shown = displayText ?? ctrl.text;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -920,7 +965,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
               )
             : Padding(
                 padding: const EdgeInsets.only(left: 20),
-                child: Text(ctrl.text.isEmpty ? "-" : ctrl.text,
+                child: Text(shown.isEmpty ? "-" : shown,
                     style: GoogleFonts.sarabun(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,

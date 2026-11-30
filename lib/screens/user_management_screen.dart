@@ -6,6 +6,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../services/citizen_id_service.dart';
 import '../services/firebase_service.dart';
 import '../services/migration_service.dart';
 import '../services/mobile_permission_migration.dart';
@@ -114,6 +115,9 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
   final _adminPosController = TextEditingController();
   final _emailController = TextEditingController();
   final _phoneController = TextEditingController();
+  // เลขบัตรประชาชน (ตาราง TeacherCitizenIds แยกจาก Teachers)
+  final _citizenController = TextEditingController();
+  String _originalCitizen = '';
   final _photoController =
       TextEditingController(); // 📸 ตัวแปรสำหรับลิ้งค์รูปภาพโปรไฟล์จาก Drive ครับ
   bool _isUploading = false; // 🔄 สถานะกำลังอัปโหลดรูปขึ้น Cloud ครับ 🥇🏆
@@ -527,6 +531,14 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
       _updateUserForm(() => _userFormError = 'กรุณากรอกข้อมูลให้ครบถ้วนครับ');
       return;
     }
+    final citizenProblem = CitizenIdService.problem(_citizenController.text);
+    if (citizenProblem != null) {
+      _updateUserForm(
+          () => _userFormError = 'เลขบัตรประชาชน: $citizenProblem');
+      return;
+    }
+    final citizenChanged =
+        CitizenIdService.clean(_citizenController.text) != _originalCitizen;
 
     final data = {
       'fullName': _nameController.text,
@@ -583,6 +595,9 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
           updateData.remove('ตำแหน่งงานบริหาร');
         }
         await _firebaseService.updateUser(_editingId!, updateData);
+        if (citizenChanged && _editingIdUser != null) {
+          await _saveCitizenId(_editingIdUser!);
+        }
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -599,6 +614,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
         };
         if (wantsPosition) insertData.remove('ตำแหน่งงานบริหาร');
         final newId = await _firebaseService.addUser(insertData);
+        if (citizenChanged && newId != null) await _saveCitizenId(newId);
         if (wantsPosition && newId != null) {
           final recorded = await _firebaseService.assignAdminPosition(
             idUser: newId,
@@ -631,6 +647,27 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
     }
   }
 
+  /// บันทึกเลขบัตรหลังบันทึกผู้ใช้แล้ว — ถ้าไม่ผ่าน ข้อมูลผู้ใช้บันทึกไปแล้ว
+  /// แจ้งให้ชัดว่าเหลือแค่เลขบัตร
+  Future<void> _saveCitizenId(int idUser) async {
+    try {
+      await CitizenIdService.save(idUser, _citizenController.text);
+      _originalCitizen = CitizenIdService.clean(_citizenController.text);
+    } catch (e) {
+      throw Exception('บันทึกข้อมูลผู้ใช้แล้ว แต่เลขบัตรประชาชนไม่ถูกบันทึก — '
+          '${e.toString().replaceFirst('Exception: ', '')}');
+    }
+  }
+
+  Future<void> _loadCitizenId(int idUser) async {
+    final value = await CitizenIdService.fetch(idUser);
+    if (!mounted || _editingIdUser != idUser) return;
+    _updateUserForm(() {
+      _originalCitizen = CitizenIdService.clean(value);
+      _citizenController.text = CitizenIdService.format(value);
+    });
+  }
+
   void _editUser(Map<String, dynamic> user) {
     setState(() {
       _isEditing = true;
@@ -659,7 +696,10 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
       _photoController.text = user['profileImage'] ?? ''; // ดึงข้อมูลรูปภาพ
       _oldPhotoUrl = _photoController
           .text; // 🥇 เก็บรูปภาพเดิมไว้เผื่อกรณีทีมีการลบ/เปลี่ยนรูป
+      _citizenController.clear();
+      _originalCitizen = '';
     });
+    if (_editingIdUser != null) _loadCitizenId(_editingIdUser!);
   }
 
   void _resetForm() {
@@ -682,6 +722,8 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
       _editingAdminHistory = [];
       _emailController.clear();
       _phoneController.clear();
+      _citizenController.clear();
+      _originalCitizen = '';
       _photoController.clear(); // 📸 ล้างข้อมูลรูปภาพ
     });
   }
@@ -5122,6 +5164,10 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                   ])),
             ],
           ),
+          const SizedBox(height: 20),
+          _buildFieldLabel('เลขบัตรประชาชน (ใช้ล็อกอินระบบใหม่)'),
+          _buildTextField(_citizenController, 'x-xxxx-xxxxx-xx-x',
+              icon: Icons.badge_outlined, keyboardType: TextInputType.number),
           const SizedBox(height: 20),
           _buildFieldLabel('ตำแหน่ง'),
           _buildDropdownField(
