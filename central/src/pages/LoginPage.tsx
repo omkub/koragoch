@@ -3,6 +3,18 @@ import { Link } from 'react-router-dom';
 import { Building2, FlaskConical, Globe } from 'lucide-react';
 import { authEmailForUsername, supabase } from '../supabase';
 import { Field } from '../ui/components';
+import { citizenIdProblem, cleanCitizenId, formatCitizenId } from '../citizenId';
+
+type LoginMode = 'citizen' | 'username';
+const LOGIN_MODE_KEY = 'central_login_mode';
+
+function readLoginMode(): LoginMode {
+  try {
+    return window.localStorage.getItem(LOGIN_MODE_KEY) === 'username' ? 'username' : 'citizen';
+  } catch {
+    return 'citizen';
+  }
+}
 
 /** ข้อความแจ้งเมื่อถูกออกจากระบบเพราะไม่มีข้อมูลบุคลากรแล้ว (App.tsx ตั้งค่าไว้) */
 export const DELETED_USER_NOTICE_KEY = 'central_deleted_user_notice';
@@ -18,6 +30,9 @@ function takeDeletedUserNotice(): string | null {
 }
 
 export default function LoginPage() {
+  // ระบบใหม่: เลขบัตรประชาชน + รหัสผ่าน (ค่าเริ่มต้น) · แบบเดิม: ชื่อผู้ใช้ + รหัสผ่าน
+  const [mode, setModeState] = useState<LoginMode>(readLoginMode);
+  const [citizenId, setCitizenId] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(() => takeDeletedUserNotice());
@@ -25,9 +40,40 @@ export default function LoginPage() {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    setBusy(true);
     setError(null);
+    if (mode === 'citizen') {
+      const problem = citizenIdProblem(citizenId);
+      if (problem || !cleanCitizenId(citizenId)) {
+        setError(problem || 'กรุณากรอกเลขบัตรประชาชน');
+        return;
+      }
+      setBusy(true);
+      // citizen-login หาบัญชีจากเลขบัตรแล้ว sign in ให้ (supabase/functions/citizen-login)
+      const { data, error: fnError } = await supabase.functions.invoke('citizen-login', {
+        body: { citizen_id: cleanCitizenId(citizenId), password },
+      });
+      let message: string | null = null;
+      if (fnError) {
+        try {
+          const body = await (fnError as { context?: Response }).context?.json();
+          message = body?.error ?? null;
+        } catch {
+          /* ใช้ข้อความกลาง */
+        }
+        setError(message ?? 'เลขบัตรประชาชนหรือรหัสผ่านไม่ถูกต้อง');
+        setBusy(false);
+        return;
+      }
+      const { error: sessionError } = await supabase.auth.setSession({
+        access_token: data.access_token,
+        refresh_token: data.refresh_token,
+      });
+      if (sessionError) setError('เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่');
+      setBusy(false);
+      return;
+    }
 
+    setBusy(true);
     const { error: authError } = await supabase.auth.signInWithPassword({
       email: authEmailForUsername(username),
       password,
@@ -39,6 +85,16 @@ export default function LoginPage() {
     }
 
     setBusy(false);
+  }
+
+  function setMode(next: LoginMode) {
+    setModeState(next);
+    setError(null);
+    try {
+      window.localStorage.setItem(LOGIN_MODE_KEY, next);
+    } catch {
+      /* จำไม่ได้ก็ไม่เป็นไร */
+    }
   }
 
   return (
@@ -53,22 +109,39 @@ export default function LoginPage() {
             เข้าสู่ระบบโรงเรียน
           </h1>
           <p className="mt-1 text-xs text-slate-500">
-            ใช้ชื่อผู้ใช้และรหัสผ่านเดียวกับระบบวันลาของโรงเรียน
+            {mode === 'citizen'
+              ? 'ใช้เลขบัตรประชาชน และรหัสผ่านเดียวกับระบบวันลาของโรงเรียน'
+              : 'ใช้ชื่อผู้ใช้และรหัสผ่านเดียวกับระบบวันลาของโรงเรียน'}
           </p>
         </div>
 
         <form className="surface-card flex flex-col gap-4 p-6" onSubmit={submit}>
-          <Field label="ชื่อผู้ใช้ (Username)">
-            <input
-              className="input"
-              value={username}
-              placeholder="กรอกชื่อผู้ใช้"
-              onChange={(e) => setUsername(e.target.value)}
-              autoComplete="username"
-              autoFocus
-              required
-            />
-          </Field>
+          {mode === 'citizen' ? (
+            <Field label="เลขบัตรประชาชน 13 หลัก">
+              <input
+                className="input font-mono"
+                value={citizenId}
+                inputMode="numeric"
+                placeholder="x-xxxx-xxxxx-xx-x"
+                onChange={(e) => setCitizenId(formatCitizenId(e.target.value))}
+                autoComplete="username"
+                autoFocus
+                required
+              />
+            </Field>
+          ) : (
+            <Field label="ชื่อผู้ใช้ (Username)">
+              <input
+                className="input"
+                value={username}
+                placeholder="กรอกชื่อผู้ใช้"
+                onChange={(e) => setUsername(e.target.value)}
+                autoComplete="username"
+                autoFocus
+                required
+              />
+            </Field>
+          )}
           <Field label="รหัสผ่าน (Password)">
             <input
               className="input"
@@ -87,6 +160,13 @@ export default function LoginPage() {
             disabled={busy}
           >
             {busy ? 'กำลังตรวจสอบสิทธิ์...' : 'เข้าสู่ระบบ'}
+          </button>
+          <button
+            type="button"
+            className="text-center text-xs font-semibold text-brand-700 hover:underline"
+            onClick={() => setMode(mode === 'citizen' ? 'username' : 'citizen')}
+          >
+            {mode === 'citizen' ? 'เข้าด้วยชื่อผู้ใช้ (แบบเดิม)' : 'เข้าด้วยเลขบัตรประชาชน'}
           </button>
         </form>
 

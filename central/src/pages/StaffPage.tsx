@@ -3,6 +3,14 @@ import { schoolName, supabase, type Role, type School } from '../supabase';
 import { EmptyState, Field, Notice, PageHeader, SectionHeader, StatCard } from '../ui/components';
 import { IconClock, IconSearch, IconUserCheck, IconUsers } from '../ui/icons';
 import { isWorkingToday, todayTh } from '../staffStatus';
+import {
+  citizenIdProblem,
+  fetchCitizenIds,
+  formatCitizenId,
+  maskCitizenId,
+  saveCitizenId,
+  type CitizenIdMap,
+} from '../citizenId';
 
 type EmploymentStatus = 'active' | 'resigned' | 'retired' | 'transferred';
 
@@ -56,6 +64,9 @@ export default function StaffPage({
   const [editing, setEditing] = useState<{ row: StaffRow; status: EmploymentStatus; left: string } | null>(null);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  /** null = ยังไม่ได้รัน teachers_citizen_id.sql */
+  const [citizenIds, setCitizenIds] = useState<CitizenIdMap | null>(new Map());
+  const [editingCid, setEditingCid] = useState<{ row: StaffRow; value: string } | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -88,13 +99,16 @@ export default function StaffPage({
       return;
     }
     setHasStatus(statusColumns);
-    setStaff((res.data as unknown as StaffRow[]).filter((t) => !t.is_super_admin));
+    const rows = (res.data as unknown as StaffRow[]).filter((t) => !t.is_super_admin);
+    setStaff(rows);
+    setCitizenIds(await fetchCitizenIds(rows.map((t) => t.id_user)));
   }
 
   useEffect(() => {
     if (schoolId !== null) {
       setMessage(null);
       setEditing(null);
+      setEditingCid(null);
       load(schoolId);
     }
   }, [schoolId]);
@@ -142,6 +156,48 @@ export default function StaffPage({
     if (schoolId !== null) load(schoolId);
   }
 
+  async function saveCid() {
+    if (!editingCid) return;
+    if (citizenIdProblem(editingCid.value)) return;
+    setBusy(true);
+    const err = await saveCitizenId(editingCid.row.id_user, editingCid.value);
+    setBusy(false);
+    if (err) {
+      setMessage({ text: `บันทึกเลขบัตรไม่สำเร็จ: ${err}`, error: true });
+      return;
+    }
+    setMessage({
+      text: editingCid.value
+        ? `บันทึกเลขบัตรประชาชนของ ${editingCid.row.fullName} แล้ว`
+        : `ลบเลขบัตรประชาชนของ ${editingCid.row.fullName} แล้ว`,
+    });
+    setEditingCid(null);
+    if (schoolId !== null) load(schoolId);
+  }
+
+  const citizenCell = (t: StaffRow) => {
+    const masked = maskCitizenId(citizenIds?.get(t.id_user));
+    return masked ? (
+      <span className="font-mono text-xs">{masked}</span>
+    ) : (
+      <span className="text-xs text-slate-400">ยังไม่กรอก</span>
+    );
+  };
+
+  const cidButton = (t: StaffRow) => (
+    <button
+      className="btn-ghost btn-sm"
+      disabled={citizenIds === null}
+      onClick={() => {
+        setEditing(null);
+        setEditingCid({ row: t, value: formatCitizenId(citizenIds?.get(t.id_user) ?? '') });
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }}
+    >
+      เลขบัตร
+    </button>
+  );
+
   const statusBadge = (t: StaffRow) => {
     const status = statusOf(t);
     if (status === 'active') return <span className="badge-green">ปฏิบัติงาน</span>;
@@ -166,6 +222,7 @@ export default function StaffPage({
         className="btn-secondary btn-sm"
         disabled={!hasStatus}
         onClick={() => {
+          setEditingCid(null);
           setEditing({ row: t, status, left: t.left_date ?? todayTh() });
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
@@ -209,6 +266,9 @@ export default function StaffPage({
         }
       />
       {!hasStatus && <div className="alert-error mb-4">ยังตั้งสถานะไม่ได้ — ต้องรัน supabase/staff_status.sql ก่อน</div>}
+      {citizenIds === null && (
+        <div className="alert-error mb-4">ยังกรอกเลขบัตรประชาชนไม่ได้ — ต้องรัน supabase/teachers_citizen_id.sql ก่อน</div>
+      )}
       <Notice message={message} />
 
       {/* สรุปจำนวนบุคลากรในโรงเรียนที่เลือก */}
@@ -287,6 +347,51 @@ export default function StaffPage({
         </div>
       )}
 
+      {/* กล่องแก้เลขบัตรประชาชน */}
+      {editingCid && (
+        <div className="card mb-6 overflow-hidden border-brand-200">
+          <div className="card-title bg-brand-50/40">
+            <div className="flex items-center gap-2">
+              <span className="badge-brand">เลขบัตรประชาชน</span>
+              <span>{editingCid.row.fullName}</span>
+            </div>
+            <button className="btn-ghost btn-sm" onClick={() => setEditingCid(null)}>
+              ปิด ✕
+            </button>
+          </div>
+          <div className="grid gap-4 p-4 sm:grid-cols-2 sm:p-5">
+            <Field
+              label="เลขบัตรประชาชน 13 หลัก"
+              hint={
+                citizenIdProblem(editingCid.value) ||
+                'ใช้ล็อกอินระบบใหม่ (เลขบัตร + รหัสผ่าน) · เว้นว่างแล้วบันทึก = ลบเลขบัตร'
+              }
+            >
+              <input
+                className="input font-mono"
+                inputMode="numeric"
+                autoComplete="off"
+                placeholder="x-xxxx-xxxxx-xx-x"
+                value={editingCid.value}
+                onChange={(e) => setEditingCid({ ...editingCid, value: formatCitizenId(e.target.value) })}
+              />
+            </Field>
+          </div>
+          <div className="flex justify-end gap-2 border-t border-line bg-slate-50/70 px-4 py-3 sm:px-5">
+            <button className="btn-secondary" onClick={() => setEditingCid(null)}>
+              ยกเลิก
+            </button>
+            <button
+              className="btn-primary"
+              disabled={busy || !!citizenIdProblem(editingCid.value)}
+              onClick={saveCid}
+            >
+              {busy ? 'กำลังบันทึก...' : 'บันทึกเลขบัตร'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* ตารางรายชื่อบุคลากร */}
       <SectionHeader
         title="รายชื่อบุคลากรในโรงเรียน"
@@ -331,6 +436,7 @@ export default function StaffPage({
                   <tr>
                     <th>ชื่อ - นามสกุล</th>
                     <th>ชื่อผู้ใช้ (Username)</th>
+                    <th>เลขบัตรประชาชน</th>
                     <th>สิทธิ์ในระบบ</th>
                     <th>สถานะการทำงาน</th>
                     <th />
@@ -341,11 +447,14 @@ export default function StaffPage({
                     <tr key={t.id_user} className={working(t) ? '' : 'text-slate-400'}>
                       <td className="font-semibold">{t.fullName || '-'}</td>
                       <td className="font-mono text-xs">{t.username || '-'}</td>
+                      <td>{citizenCell(t)}</td>
                       <td>
                         <span className="badge-slate">{roleName(t.id_role)}</span>
                       </td>
                       <td>{statusBadge(t)}</td>
-                      <td className="text-right">{editButton(t)}</td>
+                      <td className="whitespace-nowrap text-right">
+                        {cidButton(t)} {editButton(t)}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -361,9 +470,13 @@ export default function StaffPage({
                     <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
                       <span className="badge-slate">{roleName(t.id_role)}</span>
                       {statusBadge(t)}
+                      {citizenCell(t)}
                     </div>
                   </div>
-                  {editButton(t)}
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    {cidButton(t)}
+                    {editButton(t)}
+                  </div>
                 </li>
               ))}
             </ul>

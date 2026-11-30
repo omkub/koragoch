@@ -159,3 +159,16 @@ supabase functions deploy admin-users
 
 ถ้าเรียกโดยไม่ได้ล็อกอินจะตอบ `401` และถ้าเรียกด้วยบัญชีที่ไม่ใช่ผู้ดูแลระบบ
 จะตอบ `403` ซึ่งเป็นพฤติกรรมที่ถูกต้อง
+
+## citizen-login
+
+ล็อกอินระบบใหม่ด้วย **เลขบัตรประชาชน + รหัสผ่าน** (หน้าล็อกอิน web / app มือถือแบบใหม่ เรียกตอนยังไม่ล็อกอิน)
+
+- หาบัญชีจาก `TeacherCitizenIds` → `Teachers.auth_uid` → อีเมลบัญชี Auth แล้ว sign in ตามปกติ คืน `access_token` / `refresh_token`
+- กันเดา: เลขบัตรเดียวกันผิด 5 ครั้ง / 15 นาที · IP เดียวกัน 20 ครั้ง / 15 นาที (`CitizenLoginAttempts`)
+- ไม่ผ่านทุกกรณีตอบ "เลขบัตรประชาชนหรือรหัสผ่านไม่ถูกต้อง" เหมือนกัน
+- ต้องรัน `teachers_citizen_id.sql` และ `teachers_citizen_login.sql` ก่อน
+
+```powershell
+npx supabase@2 functions deploy citizen-login --no-verify-jwt --project-ref uziajblqlbrvqmxvizsi
+```
