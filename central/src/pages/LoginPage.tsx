@@ -1,19 +1,19 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Building2, FlaskConical, Globe } from 'lucide-react';
-import { authEmailForUsername, supabase } from '../supabase';
+import { authEmailForUsername, rememberedNewLogin, supabase } from '../supabase';
 import { Field } from '../ui/components';
 import { citizenIdProblem, cleanCitizenId, formatCitizenId } from '../citizenId';
 
 type LoginMode = 'citizen' | 'username';
-const LOGIN_MODE_KEY = 'central_login_mode';
 
+/**
+ * แบบล็อกอินเริ่มต้น = ตามรูปแบบหน้าจอมือถือของโรงเรียนที่จำไว้ในเครื่อง
+ * (แบบใหม่ → เลขบัตร · แบบเดิม / เครื่องที่ยังไม่เคยล็อกอิน → ชื่อผู้ใช้)
+ * ลิงก์สลับด้านล่างฟอร์มเปลี่ยนเฉพาะครั้งนี้ ไม่จำ
+ */
 function readLoginMode(): LoginMode {
-  try {
-    return window.localStorage.getItem(LOGIN_MODE_KEY) === 'username' ? 'username' : 'citizen';
-  } catch {
-    return 'citizen';
-  }
+  return rememberedNewLogin() ? 'citizen' : 'username';
 }
 
 /** ข้อความแจ้งเมื่อถูกออกจากระบบเพราะไม่มีข้อมูลบุคลากรแล้ว (App.tsx ตั้งค่าไว้) */
@@ -103,11 +103,6 @@ export default function LoginPage() {
     setModeState(next);
     setNeedPassword(false);
     setError(null);
-    try {
-      window.localStorage.setItem(LOGIN_MODE_KEY, next);
-    } catch {
-      /* จำไม่ได้ก็ไม่เป็นไร */
-    }
   }
 
   return (

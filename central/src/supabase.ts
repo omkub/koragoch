@@ -129,6 +129,42 @@ export async function functionError(error: unknown): Promise<string> {
 
 
 const FLUTTER_SUPABASE_STORAGE_KEY = 'sb-uziajblqlbrvqmxvizsi-auth-token';
+
+/**
+ * รูปแบบหน้าจอมือถือของผู้ใช้ที่จำไว้ในเครื่อง — ใช้ key เดียวกับ app
+ * (SharedPreferences บนเว็บ = localStorage 'flutter.<key>', SchoolInfo._oldMobileUiKey)
+ * หน้าล็อกอินของ app และ web อ่านค่านี้เลือกแบบล็อกอิน:
+ *   ไม่มีค่า (เครื่องยังไม่เคยล็อกอิน) / true = แบบเดิม (ชื่อผู้ใช้) · false = แบบใหม่ (เลขบัตร)
+ * ไม่ล้างตอนออกจากระบบ (เหมือนโลโก้โรงเรียน)
+ */
+const MOBILE_UI_OLD_STORAGE_KEY = 'flutter.schoolMobileUiOld';
+
+/** ค่ารายสิทธิ์ (mobile_ui_by_role) ก่อน ไม่งั้นค่าโรงเรียน (mobile_ui) — ตรงกับ SchoolInfo.resolveOldMobileUi */
+export function resolveOldMobileUi(school: Pick<School, 'mobile_ui' | 'mobile_ui_by_role'> | null | undefined, roleId: number | null): boolean {
+  const byRole = school?.mobile_ui_by_role;
+  if (roleId != null && byRole && typeof byRole === 'object') {
+    const ui = byRole[String(roleId)];
+    if (ui === 'old' || ui === 'new') return ui === 'old';
+  }
+  return school?.mobile_ui === 'old';
+}
+
+export function rememberMobileUi(oldUi: boolean): void {
+  try {
+    window.localStorage.setItem(MOBILE_UI_OLD_STORAGE_KEY, oldUi ? 'true' : 'false');
+  } catch {
+    /* จำไม่ได้ก็ไม่เป็นไร */
+  }
+}
+
+/** หน้าล็อกอินควรเริ่มด้วยเลขบัตร (แบบใหม่) ไหม — เครื่องที่ยังไม่เคยล็อกอิน = แบบเดิม */
+export function rememberedNewLogin(): boolean {
+  try {
+    return window.localStorage.getItem(MOBILE_UI_OLD_STORAGE_KEY) === 'false';
+  } catch {
+    return false;
+  }
+}
 const EMBEDDED_SESSION_KEY = 'koragoch-school-web-embedded';
 const LOCKED_SCHOOL_SESSION_KEY = 'koragoch-school-web-school-id';
 
