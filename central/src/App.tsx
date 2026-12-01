@@ -14,9 +14,12 @@ import {
   hydrateSsoSession,
   isEmbeddedInLeaveApp,
   navigateToLeaveApp,
+  rememberMobileUi,
+  resolveOldMobileUi,
   supabase,
   syncSessionToLeaveApp,
   type Access,
+  type School,
 } from './supabase';
 import LoginPage, { DELETED_USER_NOTICE_KEY } from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
@@ -213,6 +216,13 @@ export default function App() {
 
       setUserName(resolvedFullName);
       setUserRoleId(resolvedRoleId);
+
+      // จำรูปแบบหน้าจอมือถือของผู้ใช้ไว้ในเครื่อง (key เดียวกับ app) —
+      // หน้าล็อกอินครั้งถัดไปใช้เลือก แบบใหม่ = เลขบัตร / แบบเดิม = ชื่อผู้ใช้
+      const mySchool = schoolList.find((s) => s.id_school === schoolId) as
+        | Pick<School, 'mobile_ui' | 'mobile_ui_by_role'>
+        | undefined;
+      if (mySchool) rememberMobileUi(resolveOldMobileUi(mySchool, resolvedRoleId));
       setUserRoleName(resolvedRoleName);
       setCurrentUserId(
         typeof teacherRow?.id_user === 'number' ? teacherRow.id_user : null,

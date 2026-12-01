@@ -26,10 +26,11 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _isLoading = false;
   bool _rememberMe = false;
 
-  // ระบบใหม่ (จอแคบ < 1100 = มือถือแบบใหม่) ล็อกอินด้วยเลขบัตรประชาชน + รหัสผ่าน
-  // เป็นค่าเริ่มต้น สลับกลับไปชื่อผู้ใช้ได้ · จอกว้าง (app PC) ใช้ชื่อผู้ใช้แบบเดิมเสมอ
+  // จอแคบ < 1100: โรงเรียนที่ตั้งหน้าจอมือถือ "แบบใหม่" ล็อกอินด้วยเลขบัตรประชาชน
+  // แบบเดิม / เครื่องที่ยังไม่เคยล็อกอิน ใช้ชื่อผู้ใช้ (ดู _loadSavedCredentials)
+  // ลิงก์สลับเปลี่ยนเฉพาะครั้งนี้ ไม่จำ · จอกว้าง (app PC) ใช้ชื่อผู้ใช้เสมอ
   static const double _newSystemMaxWidth = 1100;
-  bool _preferUsername = false;
+  bool _preferUsername = true;
   final TextEditingController _citizenController = TextEditingController();
 
   bool get _isNewSystemScreen =>
@@ -60,9 +61,11 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _loadSavedCredentials() async {
     final prefs = await SharedPreferences.getInstance();
-    if (mounted && prefs.getString('login_mode') == 'username') {
-      setState(() => _preferUsername = true);
-    }
+    // แบบล็อกอินเริ่มต้นตามรูปแบบหน้าจอมือถือของโรงเรียนที่จำไว้ในเครื่อง
+    // (SchoolInfo บันทึก schoolMobileUiOld ตอนล็อกอิน — web บันทึก key เดียวกัน)
+    // แบบใหม่ (false) = เลขบัตร · แบบเดิม (true) / ยังไม่เคยล็อกอิน (null) = ชื่อผู้ใช้
+    final oldUi = prefs.getBool('schoolMobileUiOld') ?? true;
+    if (mounted) setState(() => _preferUsername = oldUi);
     final rememberMe = prefs.getBool('remember_me') ?? false;
     if (!rememberMe) return;
 
@@ -1048,17 +1051,11 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Future<void> _toggleLoginMode() async {
+  void _toggleLoginMode() {
     setState(() {
       _preferUsername = !_preferUsername;
       _needPassword = false;
     });
-    final prefs = await SharedPreferences.getInstance();
-    if (_preferUsername) {
-      await prefs.setString('login_mode', 'username');
-    } else {
-      await prefs.remove('login_mode');
-    }
   }
 
   Widget _buildFieldLabel(String t) {
