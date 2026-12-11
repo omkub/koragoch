@@ -152,6 +152,9 @@ class _LoginScreenState extends State<LoginScreen> {
       final String citizenId = CitizenIdService.clean(_citizenController.text);
       String username = _usernameController.text.trim();
       final String password = _passwordController.text.trim();
+      // รหัสที่จะจำไว้ในเครื่อง ("จำการเข้าสู่ระบบ") — ถ้าเพิ่งตั้งรหัสใหม่หลังใช้
+      // รหัสชั่วคราว ต้องจำรหัสใหม่ ไม่งั้นครั้งหน้าช่องรหัสจะเติมรหัสที่ใช้ไม่ได้แล้ว
+      String savedPassword = password;
       bool loginSuccess = false;
       Map<String, dynamic>? userData;
 
@@ -273,6 +276,16 @@ class _LoginScreenState extends State<LoginScreen> {
       // ครูจึงผ่านด่านรหัสผ่านมาได้ด้วยรหัสนั้น — บังคับตั้งรหัสใหม่ตรงนี้
       // แล้วพาเข้าระบบต่อเลย ไม่ต้องให้กรอกรหัสใหม่อีกรอบ
       if (forgotStatus == 'reset_by_admin') {
+        // เข้าด้วยเลขบัตรอย่างเดียว (ไม่ได้พิมพ์รหัสชั่วคราว) ตั้งรหัสใหม่ไม่ได้
+        // เพราะเซิร์ฟเวอร์ต้องตรวจรหัสชั่วคราว → ออก แล้วขอรหัสชั่วคราวก่อน
+        if (password.isEmpty) {
+          await supabase.auth.signOut();
+          if (mounted) setState(() => _needPassword = true);
+          _showError('บัญชีนี้อยู่ระหว่างกู้รหัสผ่าน\n'
+              'กรุณากรอกรหัสชั่วคราวจากแอดมินในช่องรหัสผ่าน แล้วกดเข้าสู่ระบบ');
+          return;
+        }
+
         final newPassword = await _promptNewPasswordAfterReset();
         if (newPassword == null) {
           // ครูกดยกเลิก — ออกจากระบบที่เพิ่งล็อกอินไว้ กันค้างสถานะครึ่ง ๆ กลาง ๆ
@@ -280,14 +293,27 @@ class _LoginScreenState extends State<LoginScreen> {
           return;
         }
 
+        // ใช้ชื่อผู้ใช้ตามที่เก็บในระบบ ไม่ใช่ที่พิมพ์ — ล็อกอินแปลงเป็นตัวเล็กให้
+        // (พิมพ์ Somchai ก็เข้าได้) แต่เซิร์ฟเวอร์ค้นชื่อแบบตรงตัว จะหาไม่เจอ
+        final storedUsername =
+            (userData['username'] ?? '').toString().trim().isNotEmpty
+                ? userData['username'].toString().trim()
+                : username;
+        username = storedUsername;
+
         try {
           await _firebaseService.completePasswordReset(
-              username, password, newPassword);
+              storedUsername, password, newPassword);
         } catch (e) {
           await supabase.auth.signOut();
-          _showError(e.toString().replaceFirst('Exception: ', ''));
+          final msg = e.toString().replaceFirst('Exception: ', '');
+          _showError(msg.contains('หมดอายุ')
+              ? 'รหัสชั่วคราวหมดอายุแล้ว (ใช้ได้ 24 ชั่วโมง)\n'
+                  'กรุณาแจ้งแอดมินให้กด "รีเซ็ตรหัสผ่าน" ใหม่ แล้วใช้รหัสชั่วคราวชุดใหม่'
+              : msg);
           return;
         }
+        savedPassword = newPassword;
 
         // รหัสใน Auth เพิ่งเปลี่ยน เซสชันเดิมใช้ต่อไม่ได้ ต้องเข้าใหม่ด้วยรหัสใหม่
         try {
@@ -325,7 +351,7 @@ class _LoginScreenState extends State<LoginScreen> {
         if (_rememberMe) {
           await prefs.setBool('remember_me', true);
           await prefs.setString('saved_username', username);
-          await prefs.setString('saved_password', password);
+          await prefs.setString('saved_password', savedPassword);
           if (citizenMode) {
             await prefs.setString('saved_citizen_id', citizenId);
           }
