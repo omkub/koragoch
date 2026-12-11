@@ -178,7 +178,7 @@ Deno.serve(async (req) => {
 
   const { data: teacher } = await admin
     .from('Teachers')
-    .select('id_user, id_school, username, auth_uid')
+    .select('id_user, id_school, username, auth_uid, forgotPasswordStatus')
     .eq('id_user', link.id_user)
     .maybeSingle();
   if (!teacher?.auth_uid) return passwordless ? await needPassword(true) : await fail();
@@ -200,6 +200,9 @@ Deno.serve(async (req) => {
       p_id_user: teacher.id_user,
     });
     if (allowErr || allowed !== true) return await needPassword(false);
+    // อยู่ระหว่างกู้รหัส (แอดมินออกรหัสชั่วคราว) → ต้องเข้าด้วยรหัสชั่วคราว
+    // เพื่อให้หน้าล็อกอินบังคับตั้งรหัสใหม่ได้ (ตั้งรหัสใหม่ต้องใช้รหัสชั่วคราวยืนยัน)
+    if (teacher.forgotPasswordStatus === 'reset_by_admin') return await needPassword(false);
 
     // สร้าง session โดยไม่ใช้รหัสผ่าน: ออก magic link ฝั่งเซิร์ฟเวอร์แล้วยืนยันทันที
     // (ไม่ได้ส่งอีเมลจริง — อีเมลบัญชีเป็น @leave.local)
