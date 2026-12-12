@@ -223,7 +223,7 @@ class _LoginScreenState extends State<LoginScreen> {
         } on AuthException catch (e) {
           debugPrint('ℹ️  Supabase Auth ปฏิเสธ: ${e.message}');
           _showError('ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง\n'
-              'ถ้าเพิ่งกดแจ้งลืมรหัสผ่าน กรุณารอรหัสชั่วคราวจากแอดมินก่อนนะครับ');
+              'ถ้าเจ้าหน้าที่อนุมัติลืมรหัสผ่านแล้ว ให้ใช้เลข 6 หลักท้ายของเลขบัตรประชาชน');
           return;
         }
       }
@@ -327,6 +327,35 @@ class _LoginScreenState extends State<LoginScreen> {
 
         userData['password'] = newPassword;
         if (_rememberMe) _passwordController.text = newPassword;
+      }
+
+      // 🔑 [ด่านตรวจที่ 3.1] ลืมรหัส → เจ้าหน้าที่อนุมัติแล้ว รหัส = เลขท้ายบัตร 6 หลัก
+      //
+      // ให้เลือก "ใช้เลขท้ายบัตรต่อ" หรือ "ตั้งรหัสเอง" ก่อนเข้าระบบ
+      // (supabase/functions/password-reset — action choose ล้างสถานะให้)
+      if (forgotStatus == 'cid_reset') {
+        final choice = await _promptCidResetChoice();
+        if (choice == null) {
+          await supabase.auth.signOut();
+          return;
+        }
+        if (choice.isNotEmpty) {
+          // ตั้งรหัสใหม่แล้ว เซสชันเดิมอาจใช้ต่อไม่ได้ → เข้าใหม่ด้วยรหัสใหม่
+          final storedUsername =
+              (userData['username'] ?? username).toString().trim();
+          try {
+            await supabase.auth.signInWithPassword(
+              email: FirebaseService.authEmailForUsername(storedUsername),
+              password: choice,
+            );
+          } catch (e) {
+            debugPrint('⚠️  เข้าสู่ระบบด้วยรหัสใหม่ไม่สำเร็จ: $e');
+          }
+          savedPassword = choice;
+          userData['password'] = choice;
+          if (_rememberMe) _passwordController.text = choice;
+        }
+        userData['forgotPasswordStatus'] = null;
       }
 
       // ✅ ผ่านทุกด่าน = ล็อกอินสำเร็จ (ไม่ต้องพึ่ง FirebaseAuth อีกต่อไป)
@@ -437,10 +466,10 @@ class _LoginScreenState extends State<LoginScreen> {
               child: SingleChildScrollView(
                 child: StatefulBuilder(builder: (context, setDialogState) {
                   Future<void> submit() async {
-                    final username = recoverUserCtrl.text.trim();
-                    if (username.isEmpty) {
-                      setDialogState(
-                          () => errorText = 'กรอกชื่อผู้ใช้งาน');
+                    final identifier = recoverUserCtrl.text.trim();
+                    if (identifier.isEmpty) {
+                      setDialogState(() => errorText =
+                          'กรอกชื่อผู้ใช้ หรือเลขบัตรประชาชน');
                       return;
                     }
                     setDialogState(() {
@@ -448,17 +477,18 @@ class _LoginScreenState extends State<LoginScreen> {
                       errorText = null;
                     });
                     try {
-                      await _firebaseService.requestPasswordReset(username);
+                      final message = await _firebaseService
+                          .requestForgotPassword(identifier);
                       if (ctx.mounted) Navigator.pop(ctx);
                       if (!mounted) return;
-                      // เติมชื่อผู้ใช้กลับไปที่หน้าล็อกอิน ครูจะได้ไม่ต้องพิมพ์ซ้ำ
+                      // กรอกเป็นชื่อผู้ใช้ → เติมกลับไปที่หน้าล็อกอิน ไม่ต้องพิมพ์ซ้ำ
+                      final isCid = RegExp(r'^\d{13}$')
+                          .hasMatch(identifier.replaceAll(RegExp(r'[\s-]'), ''));
                       setState(() {
-                        _usernameController.text = username;
+                        if (!isCid) _usernameController.text = identifier;
                         _passwordController.clear();
                       });
-                      _showSuccessDialog(
-                          'ส่งคำขอแล้ว',
-                          'แจ้งผู้ดูแลระบบแล้ว\nเมื่อได้รหัสชั่วคราวจากแอดมิน\nให้นำมากรอกในช่องรหัสผ่านที่หน้าเข้าสู่ระบบได้เลย');
+                      _showSuccessDialog('ส่งคำขอแล้ว', message);
                     } catch (e) {
                       setDialogState(() {
                         isProcessing = false;
@@ -488,7 +518,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'กรอกชื่อผู้ใช้งานของคุณครู ระบบจะแจ้งแอดมิน\nให้ออกรหัสชั่วคราวให้ครับ',
+                                  'กรอกชื่อผู้ใช้ หรือเลขบัตรประชาชนของคุณ\nแล้วรอเจ้าหน้าที่ติดต่อกลับ',
                                   textAlign: TextAlign.center,
                                   style: GoogleFonts.sarabun(
                                       fontSize: 14,
@@ -496,7 +526,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ),
                                 const SizedBox(height: 20),
                                 _buildDialogFieldLabel(
-                                    'ชื่อผู้ใช้งาน (Username)'),
+                                    'ชื่อผู้ใช้ หรือเลขบัตรประชาชน 13 หลัก'),
                                 const SizedBox(height: 8),
                                 TextField(
                                   controller: recoverUserCtrl,
@@ -505,7 +535,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   onSubmitted: (_) => submit(),
                                   style: GoogleFonts.sarabun(fontSize: 15),
                                   decoration: InputDecoration(
-                                    hintText: 'ระบุชื่อผู้ใช้งาน',
+                                    hintText: 'ชื่อผู้ใช้ หรือเลขบัตรประชาชน',
                                     prefixIcon: const Icon(
                                         Icons.person_outline_rounded,
                                         size: 20),
@@ -544,7 +574,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                             child: CircularProgressIndicator(
                                                 strokeWidth: 2,
                                                 color: Colors.white))
-                                        : Text('แจ้งแอดมิน',
+                                        : Text('บันทึก',
                                             style: GoogleFonts.sarabun(
                                                 fontSize: 16,
                                                 fontWeight: FontWeight.bold)),
@@ -672,6 +702,191 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 child: Text('บันทึกและเข้าสู่ระบบ',
                     style: GoogleFonts.sarabun(fontWeight: FontWeight.bold)),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// หลังเข้าด้วยเลขท้ายบัตร 6 หลัก (เจ้าหน้าที่อนุมัติลืมรหัสแล้ว)
+  ///
+  /// คืน '' = ใช้เลขท้ายบัตรต่อ · คืนรหัสใหม่ = ตั้งรหัสเอง · null = ยกเลิก (ออกจากระบบ)
+  /// บันทึกที่ server ในหน้าต่างนี้เลย ผิดพลาดก็แสดงในหน้าต่าง ไม่ปิด
+  Future<String?> _promptCidResetChoice() async {
+    final newCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    bool setOwn = false;
+    bool busy = false;
+    String? errorText;
+
+    return showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          Future<void> save(String? newPassword) async {
+            if (newPassword != null) {
+              if (newPassword.length < 6) {
+                setLocal(() => errorText = 'รหัสผ่านใหม่ต้องยาวอย่างน้อย 6 ตัว');
+                return;
+              }
+              if (newPassword != confirmCtrl.text.trim()) {
+                setLocal(() => errorText = 'รหัสผ่านและยืนยันรหัสผ่านไม่ตรงกัน');
+                return;
+              }
+            }
+            setLocal(() {
+              busy = true;
+              errorText = null;
+            });
+            try {
+              await _firebaseService.chooseCidResetPassword(
+                  newPassword: newPassword);
+              if (ctx.mounted) Navigator.pop(ctx, newPassword ?? '');
+            } catch (e) {
+              setLocal(() {
+                busy = false;
+                errorText = e.toString().replaceFirst('Exception: ', '');
+              });
+            }
+          }
+
+          Widget field(String label, TextEditingController ctrl,
+                  {bool autofocus = false}) =>
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: TextField(
+                  controller: ctrl,
+                  obscureText: true,
+                  autofocus: autofocus,
+                  enabled: !busy,
+                  onSubmitted: (_) => save(newCtrl.text.trim()),
+                  style: GoogleFonts.sarabun(fontSize: 14),
+                  decoration: InputDecoration(
+                    labelText: label,
+                    labelStyle: GoogleFonts.sarabun(fontSize: 13),
+                    isDense: true,
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              );
+
+          final primaryStyle = ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF0F172A),
+            foregroundColor: Colors.white,
+            minimumSize: const Size.fromHeight(46),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          );
+          final secondaryStyle = OutlinedButton.styleFrom(
+            minimumSize: const Size.fromHeight(46),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          );
+
+          return AlertDialog(
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+            title: Row(children: [
+              const Icon(Icons.key_rounded, color: Color(0xFF0F172A)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                    setOwn ? 'ตั้งรหัสผ่านใหม่' : 'เลือกรหัสผ่านที่จะใช้ต่อ',
+                    style: GoogleFonts.sarabun(fontWeight: FontWeight.bold)),
+              ),
+            ]),
+            content: SizedBox(
+              width: 360,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('ตอนนี้คุณเข้าระบบด้วยเลข 6 หลักท้ายของเลขบัตรประชาชน',
+                      style: GoogleFonts.sarabun(
+                          fontSize: 13, color: Colors.blueGrey)),
+                  const SizedBox(height: 18),
+                  if (!setOwn) ...[
+                    ElevatedButton(
+                      onPressed: busy ? null : () => save(null),
+                      style: primaryStyle,
+                      child: busy
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: Colors.white))
+                          : Text('ใช้รหัสผ่านเลขท้ายบัตร 6 หลักต่อ',
+                              style: GoogleFonts.sarabun(
+                                  fontWeight: FontWeight.bold)),
+                    ),
+                    const SizedBox(height: 10),
+                    OutlinedButton(
+                      onPressed: busy
+                          ? null
+                          : () => setLocal(() {
+                                setOwn = true;
+                                errorText = null;
+                              }),
+                      style: secondaryStyle,
+                      child: Text('ตั้งรหัสผ่านเอง',
+                          style:
+                              GoogleFonts.sarabun(fontWeight: FontWeight.bold)),
+                    ),
+                  ] else ...[
+                    field('รหัสผ่าน', newCtrl, autofocus: true),
+                    field('ยืนยันรหัสผ่าน', confirmCtrl),
+                    Row(children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: busy
+                              ? null
+                              : () => setLocal(() {
+                                    setOwn = false;
+                                    errorText = null;
+                                  }),
+                          style: secondaryStyle,
+                          child: Text('ย้อนกลับ',
+                              style: GoogleFonts.sarabun(
+                                  fontWeight: FontWeight.bold)),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ElevatedButton(
+                          onPressed:
+                              busy ? null : () => save(newCtrl.text.trim()),
+                          style: primaryStyle,
+                          child: busy
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2, color: Colors.white))
+                              : Text('บันทึก',
+                                  style: GoogleFonts.sarabun(
+                                      fontWeight: FontWeight.bold)),
+                        ),
+                      ),
+                    ]),
+                  ],
+                  if (errorText != null) ...[
+                    const SizedBox(height: 10),
+                    Text(errorText!,
+                        style: GoogleFonts.sarabun(
+                            fontSize: 12, color: Colors.red.shade700)),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: busy ? null : () => Navigator.pop(ctx, null),
+                child: Text('ออกจากระบบ',
+                    style: GoogleFonts.sarabun(color: Colors.grey.shade600)),
               ),
             ],
           );

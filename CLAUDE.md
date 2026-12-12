@@ -61,6 +61,13 @@
 - ⚠️ เลขบัตรอย่างเดียว = ใครรู้เลขบัตรเข้าแทนได้ (เจ้าของรับทราบ) — ห้ามผ่อนเงื่อนไขแอดมิน / ผู้บริหาร · สวิตช์ค่าเริ่มต้นปิด ตั้งที่ `/school/settings/general`
 - SQL: `teachers_citizen_id.sql` · `teachers_citizen_login.sql` · `teachers_citizen_only_login.sql`
 
+## ลืมรหัสผ่าน (รหัส = เลขท้ายบัตร 6 หลัก)
+
+- ไม่มีปุ่ม "รีเซ็ตรหัสผ่าน" ของแอดมินแล้ว · ผู้ใช้กด "ลืมรหัสผ่าน" (app ทุกจอ + web) กรอกชื่อผู้ใช้หรือเลขบัตร → คำขอใน `PasswordResetRequests`
+- เจ้าหน้าที่อนุมัติ (web หน้าบุคลากร `ForgotPasswordRequestsPanel.tsx` · app PC จัดการผู้ใช้ · app มือถือ `mobile_password_reset_screen.dart` — ขั้นตอนร่วม `lib/widgets/forgot_password_approval.dart`) ได้เฉพาะคนที่มีเลขบัตรใน `TeacherCitizenIds` แล้ว
+- อนุมัติ → รหัสใน Auth = 6 หลักท้ายเลขบัตร + `Teachers.forgotPasswordStatus = 'cid_reset'` → เข้าระบบครั้งแรกต้องเลือก "ใช้ต่อ" / "ตั้งรหัสเอง" (app `_promptCidResetChoice` ใน `login_screen.dart`, web `CidPasswordChoice.tsx`) แล้วล้างสถานะ
+- Edge Function `password-reset` (request / approve / cancel / choose) · SQL `password_reset_requests.sql` · สถานะเดิม `waiting` / `reset_by_admin` + `clever-responder` เหลือไว้รองรับข้อมูลเก่าเท่านั้น
+
 ## SSO ระหว่าง app ↔ web (2 ทาง)
 
 ทั้งสองอยู่โดเมนเดียวกัน (`rbp-chanikarnn.web.app` และ `/central/`) ใช้ Supabase Auth ชุดเดียวกัน
