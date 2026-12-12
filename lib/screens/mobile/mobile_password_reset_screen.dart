@@ -17,8 +17,25 @@ class _MobilePasswordResetScreenState extends State<MobilePasswordResetScreen> {
   late Future<List<Map<String, dynamic>>> _future =
       _firebaseService.getPendingResetsFromSupabase();
 
-  void _reload() =>
-      setState(() => _future = _firebaseService.getPendingResetsFromSupabase());
+  void _reload() {
+    if (!mounted) return;
+    setState(() => _future = _firebaseService.getPendingResetsFromSupabase());
+  }
+
+  // แจ้งลืมรหัสใหม่ / มีคนอนุมัติจากเครื่องอื่น → รายการอัปเดตเองไม่ต้องรีเฟรช
+  VoidCallback? _stopLive;
+
+  @override
+  void initState() {
+    super.initState();
+    _stopLive = _firebaseService.onPasswordResetRequestsChanged(_reload);
+  }
+
+  @override
+  void dispose() {
+    _stopLive?.call();
+    super.dispose();
+  }
 
   /// คำขอลืมรหัสผ่าน (ตาราง PasswordResetRequests) — อนุมัติแล้วรหัส = เลขท้ายบัตร 6 หลัก
   /// ดู lib/widgets/forgot_password_approval.dart

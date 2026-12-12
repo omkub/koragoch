@@ -132,6 +132,9 @@ class _MainLayoutState extends State<MainLayout> {
       if (mounted) PushService.instance.offerOnce(context, isAdmin: _isAdminUser);
     });
     _loadPendingResets();
+    // แจ้งลืมรหัสใหม่ / อนุมัติแล้ว → badge อัปเดตเองไม่ต้องรีเฟรช
+    _stopResetLive =
+        _firebaseService.onPasswordResetRequestsChanged(_loadPendingResets);
     _loadAttendanceEnabled();
     // โหลดแม่แบบใบลาไว้ก่อน กดพิมพ์ครั้งแรกจะได้ไม่ต้องรอ
     FormTemplateService.instance.resolve(FormType.leave);
@@ -142,6 +145,14 @@ class _MainLayoutState extends State<MainLayout> {
     if (mounted && enabled != _attendanceEnabled) {
       setState(() => _attendanceEnabled = enabled);
     }
+  }
+
+  VoidCallback? _stopResetLive;
+
+  @override
+  void dispose() {
+    _stopResetLive?.call();
+    super.dispose();
   }
 
   Future<void> _loadPendingResets() async {

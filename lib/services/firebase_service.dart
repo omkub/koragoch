@@ -2830,6 +2830,31 @@ class FirebaseService {
     }
   }
 
+  /// ฟังคำขอลืมรหัสผ่านแบบ realtime (แจ้งใหม่ / อนุมัติ / ยกเลิก จากเครื่องไหนก็ได้)
+  /// → เรียก [onChange] · คืนฟังก์ชันเลิกฟัง (เรียกใน dispose)
+  /// ต้องรัน supabase/password_reset_realtime.sql ก่อน (ไม่รัน = หน้ายังใช้ได้ แค่ไม่เด้งเอง)
+  VoidCallback onPasswordResetRequestsChanged(VoidCallback onChange) {
+    final client = _supabaseIfReady;
+    if (client == null) return () {};
+    Timer? debounce;
+    final channel = client
+        .channel('pw-reset-${DateTime.now().microsecondsSinceEpoch}')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'PasswordResetRequests',
+          callback: (_) {
+            debounce?.cancel();
+            debounce = Timer(const Duration(milliseconds: 400), onChange);
+          },
+        )
+        .subscribe();
+    return () {
+      debounce?.cancel();
+      client.removeChannel(channel);
+    };
+  }
+
   /// จำนวนคำขอลืมรหัสผ่านที่รออนุมัติ (badge เมนู) — ตาราง PasswordResetRequests
   Future<int> getPendingResetCountFromSupabase() async =>
       (await getPendingResetsFromSupabase()).length;
