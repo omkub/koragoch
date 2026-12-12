@@ -321,7 +321,61 @@ class FirebaseService {
     return data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
   }
 
-  /// ครูแจ้งแอดมินว่าลืมรหัสผ่าน — ตั้งสถานะรอการอนุมัติ
+  /// Edge Function ลืมรหัสผ่านแบบใหม่ (รหัส = เลขท้ายบัตร 6 หลัก)
+  /// ดู supabase/functions/password-reset/index.ts
+  static const String passwordResetFunction = 'password-reset';
+
+  Future<Map<String, dynamic>> _callPasswordReset(
+      Map<String, dynamic> body) async {
+    final client = _supabaseIfReady;
+    if (client == null) throw Exception('Supabase not initialized');
+    try {
+      final response =
+          await client.functions.invoke(passwordResetFunction, body: body);
+      final data = response.data;
+      if (response.status >= 400) {
+        throw Exception((data is Map && data['error'] != null)
+            ? data['error'].toString()
+            : 'ดำเนินการไม่สำเร็จ (รหัส ${response.status})');
+      }
+      return data is Map ? Map<String, dynamic>.from(data) : {};
+    } on FunctionException catch (e) {
+      final details = e.details;
+      throw Exception((details is Map && details['error'] != null)
+          ? details['error'].toString()
+          : 'ดำเนินการไม่สำเร็จ (รหัส ${e.status})');
+    }
+  }
+
+  /// แจ้งลืมรหัสผ่านด้วยชื่อผู้ใช้ หรือเลขบัตร 13 หลัก (ไม่ต้องล็อกอิน)
+  /// คืนข้อความที่จะแสดงให้ผู้ใช้
+  Future<String> requestForgotPassword(String identifier) async {
+    final result = await _callPasswordReset(
+        {'action': 'request', 'identifier': identifier});
+    return (result['message'] ??
+            'ส่งคำขอแล้ว กรุณารอเจ้าหน้าที่ติดต่อกลับ')
+        .toString();
+  }
+
+  /// หลังเข้าด้วยเลขท้ายบัตร: ใช้ต่อ (newPassword = null) หรือตั้งรหัสใหม่
+  Future<void> chooseCidResetPassword({String? newPassword}) =>
+      _callPasswordReset({
+        'action': 'choose',
+        'mode': newPassword == null ? 'keep' : 'new',
+        if (newPassword != null) 'new_password': newPassword,
+      });
+
+  /// เจ้าหน้าที่อนุมัติ / ยกเลิกคำขอลืมรหัสผ่าน (พาร์ท 4)
+  Future<String> approveForgotPassword(dynamic requestId) async {
+    final result = await _callPasswordReset(
+        {'action': 'approve', 'request_id': requestId});
+    return (result['fullName'] ?? '').toString();
+  }
+
+  Future<void> cancelForgotPassword(dynamic requestId) =>
+      _callPasswordReset({'action': 'cancel', 'request_id': requestId});
+
+  /// ครูแจ้งแอดมินว่าลืมรหัสผ่าน — ตั้งสถานะรอการอนุมัติ (แบบเดิม — ไม่ใช้แล้ว)
   Future<void> requestPasswordReset(String username) async {
     await _callResetFunction({
       'action': 'request_password_reset',
@@ -2776,31 +2830,31 @@ class FirebaseService {
     }
   }
 
-  Future<int> getPendingResetCountFromSupabase() async {
-    final client = _supabaseIfReady;
-    if (client == null) return 0;
-    try {
-      final rows = await inSchool(client
-          .from('Teachers')
-          .select('id_user') // Teachers ไม่มีคอลัมน์ 'id' — PK คือ id_user
-          .eq('forgotPasswordStatus', 'waiting'));
-      return (rows as List).length;
-    } catch (e) {
-      return 0;
-    }
-  }
+  /// จำนวนคำขอลืมรหัสผ่านที่รออนุมัติ (badge เมนู) — ตาราง PasswordResetRequests
+  Future<int> getPendingResetCountFromSupabase() async =>
+      (await getPendingResetsFromSupabase()).length;
 
+  /// คำขอลืมรหัสผ่านที่รออนุมัติของโรงเรียนปัจจุบัน
+  /// (supabase/password_reset_requests.sql — pending_password_resets)
+  /// แต่ละแถว: request_id, id_user, username, fullName, has_citizen_id, requested_at
+  /// ไม่ใช่แอดมิน / ยังไม่ได้รัน SQL → คืนรายการว่าง
   Future<List<Map<String, dynamic>>> getPendingResetsFromSupabase() async {
     final client = _supabaseIfReady;
-    if (client == null) return [];
+    final schoolId = SchoolInfo.currentSchoolId;
+    if (client == null || schoolId == null) return [];
     try {
-      final rows = await inSchool(client
-          .from('Teachers')
-          .select()
-          .eq('forgotPasswordStatus', 'waiting'));
-      return (rows as List).map((r) => _fromSupabaseTeacher(r as Map)).toList();
+      final rows = await client
+          .rpc('pending_password_resets', params: {'p_school': schoolId});
+      return (rows as List).map((r) {
+        final m = Map<String, dynamic>.from(r as Map);
+        return {
+          ...m,
+          'request_id': m['id'],
+          'id': m['id_user'],
+        };
+      }).toList();
     } catch (e) {
-      debugPrint('❌ getPendingResetsFromSupabase error: $e');
+      debugPrint('ℹ️ getPendingResetsFromSupabase: $e');
       return [];
     }
   }

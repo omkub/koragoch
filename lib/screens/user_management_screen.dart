@@ -24,6 +24,7 @@ import '../utils/school_info.dart';
 import '../utils/staff_status.dart';
 import '../widgets/thai_buddhist_calendar_widget.dart';
 import '../theme/app_tokens.dart';
+import '../widgets/forgot_password_approval.dart';
 
 class UserManagementScreen extends StatefulWidget {
   final VoidCallback? onBack;
@@ -300,6 +301,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
     super.initState();
     _syncCurrentUserRole().whenComplete(_loadDropdownData);
     _loadLineSettings();
+    _loadPendingResets();
   }
 
   Future<void> _loadLineSettings() async {
@@ -3432,7 +3434,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
           users.sort((a, b) {
             int getPriority(Map<String, dynamic> u) {
               // 0. 🔔 ผู้ที่ขอรีเซ็ตรหัสผ่าน (ความสำคัญสูงสุดเฉียบพลัน!) ต้องอยู่บนสุดครับ 🥇🏆
-              if (u['forgotPasswordStatus'] == 'waiting') return -1;
+              if (_isWaiting(u)) return -1;
 
               String pos = (u['position'] ?? '').toString();
               String adminPos = (u['ตำแหน่งงานบริหาร'] ?? '').toString();
@@ -5287,7 +5289,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
     final end = (start + pageSize).clamp(0, users.length);
     final pageUsers = users.sublist(start, end);
     final waitingCount =
-        users.where((u) => u['forgotPasswordStatus'] == 'waiting').length;
+        users.where(_isWaiting).length;
 
     return LayoutBuilder(builder: (context, box) {
       // จอแคบ (มือถือ): การ์ดทีละคนแทนตารางกว้าง 1,200px — เดิมส่วนหัว/ท้าย
@@ -5505,7 +5507,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
 
   /// การ์ดผู้ใช้บนมือถือ — ปุ่มจัดการรวมไว้ในเมนู ⋮
   Widget _buildUserCard(Map<String, dynamic> user) {
-    final waiting = user['forgotPasswordStatus'] == 'waiting';
+    final waiting = _isWaiting(user);
     final active = StaffStatus.isActive(user);
     final name = (user['fullName'] ?? user['name'] ?? '').toString();
     final key = (user['id_user'] ?? user['id'] ?? '').toString();
@@ -5553,7 +5555,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                   else if (_leaveScheduled(user))
                     _userBadge(_employmentStatusText(user), AppColors.pending),
                   if (waiting)
-                    _userBadge('ขอรีเซ็ตรหัสผ่าน', AppColors.pending),
+                    _userBadge('แจ้งลืมรหัสผ่าน', AppColors.pending),
                   if (revealed != null)
                     _userBadge('รหัส: $revealed', AppColors.positive),
                 ]),
@@ -5590,11 +5592,9 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                     : Icons.settings_backup_restore,
                 active ? 'พ้นสภาพ (ลาออก / เกษียณ / ย้าย)' : 'แก้สถานะ',
                 active ? AppColors.textSecondary : AppColors.accent),
-            _userMenuItem(
-                'reset',
-                Icons.lock_reset,
-                waiting ? 'อนุมัติรีเซ็ตรหัสผ่าน' : 'รีเซ็ตรหัสผ่าน',
-                AppColors.pending),
+            if (waiting)
+              _userMenuItem('reset', Icons.lock_reset,
+                  'อนุมัติลืมรหัสผ่าน', AppColors.pending),
             _userMenuItem(
                 'password',
                 revealed == null
@@ -5665,7 +5665,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
   }
 
   Widget _buildUsersTableRow(Map<String, dynamic> user) {
-    final waiting = user['forgotPasswordStatus'] == 'waiting';
+    final waiting = _isWaiting(user);
     final active = StaffStatus.isActive(user);
     final name = (user['fullName'] ?? user['name'] ?? '').toString();
     return Container(
@@ -5713,11 +5713,13 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                           ? Icons.person_off_outlined
                           : Icons.settings_backup_restore,
                       size: 20)),
-              IconButton(
-                  tooltip: waiting ? 'อนุมัติรีเซ็ต' : 'รีเซ็ตรหัสผ่าน',
-                  onPressed: () => _enablePasswordReset(user),
-                  color: AppColors.pending,
-                  icon: const Icon(Icons.lock_reset, size: 20)),
+              waiting
+                  ? IconButton(
+                      tooltip: 'อนุมัติลืมรหัสผ่าน (รหัส = เลขท้ายบัตร 6 หลัก)',
+                      onPressed: () => _enablePasswordReset(user),
+                      color: AppColors.pending,
+                      icon: const Icon(Icons.lock_reset, size: 20))
+                  : const SizedBox(width: 40),
               IconButton(
                   tooltip: 'ลบข้อมูล',
                   onPressed: () => _deleteUser(user),
@@ -5939,7 +5941,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                         color: Colors.white,
                         fontWeight: FontWeight.w600,
                         fontSize: 13)),
-                Text('จำนวน $count รายการ กรุณากดรีเซ็ตรหัสผ่านเพื่อจัดการครับ',
+                Text('จำนวน $count รายการ — กดปุ่มกุญแจที่แถวเพื่ออนุมัติ (รหัส = เลขท้ายบัตร 6 หลัก)',
                     style: GoogleFonts.sarabun(
                         color: Colors.white.withValues(alpha: 0.9),
                         fontSize: 11)),
@@ -7423,86 +7425,32 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
     }
   }
 
+  /// อนุมัติคำขอลืมรหัสผ่าน (แทนปุ่ม "รีเซ็ตรหัสผ่าน" เดิม)
+  /// อนุมัติแล้วรหัส = เลข 6 หลักท้ายของเลขบัตร — lib/widgets/forgot_password_approval.dart
   void _enablePasswordReset(Map<String, dynamic> user) async {
-    final DateTime expiry = DateTime.now().add(const Duration(hours: 24));
-    final String resetCode = FirebaseService.generateResetCode();
-
-    try {
-      // 🔐 ตั้งรหัสใหม่ใน Supabase Auth ผ่าน Edge Function
-      // (เว็บตั้งรหัสให้คนอื่นเองไม่ได้ ต้องใช้สิทธิ์ระดับแอดมินฝั่งเซิร์ฟเวอร์)
-      await _firebaseService.adminResetPassword(
-          user['id_user'] ?? user['id'], resetCode);
-
-      // อัปเดตคอลัมน์เดิมไว้ด้วย ให้ทางถอยในหน้าล็อกอินและหน้าจออื่นยังตรงกัน
-      await _firebaseService.updateTeacherById(user['id'], {
-        'password': resetCode,
-        'tempResetCode': resetCode,
-        'forgotPasswordStatus': 'reset_by_admin',
-        'resetAllowedUntil': expiry.toIso8601String(),
-      });
+    final request = _pendingResets[_userKey(user)];
+    if (request == null) return;
+    if (await approveForgotPasswordRequest(context, request)) {
+      await _loadPendingResets();
       _refreshUsers();
-
-      if (mounted) {
-        showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-            title: Row(children: [
-              const Icon(Icons.check_circle, color: AppColors.positive),
-              const SizedBox(width: 8),
-              Text('รีเซ็ตสำเร็จ',
-                  style: GoogleFonts.sarabun(fontWeight: FontWeight.w600)),
-            ]),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('รหัสชั่วคราวสำหรับ ${user['fullName']}:',
-                    style: GoogleFonts.sarabun(color: AppColors.textSecondary)),
-                const SizedBox(height: 16),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(vertical: 20, horizontal: 24),
-                  decoration: BoxDecoration(
-                    color: AppColors.raised,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: SelectableText(resetCode,
-                      style: GoogleFonts.sarabun(
-                          fontSize: 32,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 4,
-                          color: AppColors.accent)),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                    'ใช้ได้ถึง ${expiry.day}/${expiry.month}/${expiry.year + 543} ${expiry.hour}:${expiry.minute.toString().padLeft(2, '0')} น.',
-                    style: GoogleFonts.sarabun(
-                        fontSize: 12, color: AppColors.pending)),
-                const SizedBox(height: 4),
-                Text('กรุณาแจ้งรหัสนี้ให้ครูเจ้าของบัญชีครับ',
-                    style: GoogleFonts.sarabun(
-                        fontSize: 12, color: AppColors.textSecondary)),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: Text('ตกลง',
-                    style: GoogleFonts.sarabun(
-                        fontWeight: FontWeight.w600, color: AppColors.positive)),
-              ),
-            ],
-          ),
-        );
-      }
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text('เกิดข้อผิดพลาด: $e'), backgroundColor: AppColors.negative),
-      );
     }
+  }
+
+  /// คำขอลืมรหัสผ่านที่รออนุมัติ (PasswordResetRequests) key = id_user
+  Map<String, Map<String, dynamic>> _pendingResets = {};
+
+  String _userKey(Map<String, dynamic> u) =>
+      (u['id_user'] ?? u['id'] ?? '').toString();
+
+  bool _isWaiting(Map<String, dynamic> u) =>
+      _pendingResets.containsKey(_userKey(u));
+
+  Future<void> _loadPendingResets() async {
+    final rows = await _firebaseService.getPendingResetsFromSupabase();
+    if (!mounted) return;
+    setState(() => _pendingResets = {
+          for (final r in rows) (r['id_user'] ?? '').toString(): r,
+        });
   }
 
   Widget _buildFieldLabel(String t) => Padding(

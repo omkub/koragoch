@@ -11,6 +11,7 @@ import {
   saveCitizenId,
   type CitizenIdMap,
 } from '../citizenId';
+import ForgotPasswordRequestsPanel from './ForgotPasswordRequestsPanel';
 
 type EmploymentStatus = 'active' | 'resigned' | 'retired' | 'transferred';
 
@@ -270,6 +271,7 @@ export default function StaffPage({
         <div className="alert-error mb-4">ยังกรอกเลขบัตรประชาชนไม่ได้ — ต้องรัน supabase/teachers_citizen_id.sql ก่อน</div>
       )}
       <Notice message={message} />
+      <ForgotPasswordRequestsPanel schoolId={schoolId} refreshKey={citizenIds} />
 
       {/* สรุปจำนวนบุคลากรในโรงเรียนที่เลือก */}
       <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3 lg:gap-4">

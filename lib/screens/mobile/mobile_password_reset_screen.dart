@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../services/firebase_service.dart';
+import '../../widgets/forgot_password_approval.dart';
 
 class MobilePasswordResetScreen extends StatefulWidget {
   final VoidCallback? onBack;
@@ -13,104 +14,20 @@ class MobilePasswordResetScreen extends StatefulWidget {
 
 class _MobilePasswordResetScreenState extends State<MobilePasswordResetScreen> {
   final FirebaseService _firebaseService = FirebaseService();
-  bool _isLoading = false;
+  late Future<List<Map<String, dynamic>>> _future =
+      _firebaseService.getPendingResetsFromSupabase();
 
-  Future<void> _approveReset(Map<String, dynamic> user) async {
-    final bool? confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Row(children: [
-          const Icon(Icons.key_rounded, color: Colors.red, size: 22),
-          const SizedBox(width: 10),
-          Text('อนุมัติการรีเซ็ต?', style: GoogleFonts.sarabun(fontWeight: FontWeight.bold)),
-        ]),
-        content: Text(
-          'รีเซ็ตรหัสผ่านของ\n"${user['fullName'] ?? user['username']}"\nและให้สิทธิ์ตั้งรหัสใหม่ภายใน 24 ชั่วโมงหรือไม่?',
-          style: GoogleFonts.sarabun(fontSize: 14),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text('ยกเลิก', style: GoogleFonts.sarabun(color: Colors.grey)),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.red.shade600,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            ),
-            child: Text('อนุมัติ', style: GoogleFonts.sarabun(fontWeight: FontWeight.bold)),
-          ),
-        ],
-      ),
-    );
+  void _reload() =>
+      setState(() => _future = _firebaseService.getPendingResetsFromSupabase());
 
-    if (confirm != true) return;
+  /// คำขอลืมรหัสผ่าน (ตาราง PasswordResetRequests) — อนุมัติแล้วรหัส = เลขท้ายบัตร 6 หลัก
+  /// ดู lib/widgets/forgot_password_approval.dart
+  Future<void> _approveReset(Map<String, dynamic> request) async {
+    if (await approveForgotPasswordRequest(context, request)) _reload();
+  }
 
-    setState(() => _isLoading = true);
-
-    try {
-      final String resetCode = FirebaseService.generateResetCode();
-      // ทำผ่าน Edge Function เพราะต้องตั้งรหัสใน Supabase Auth ด้วย ไม่ใช่แค่
-      // เขียนคอลัมน์ในตาราง — ของเดิมยิงตารางตรง ๆ ด้วยคอลัมน์ 'id' ที่ไม่มีจริง
-      // ทำให้ปุ่มนี้ใช้ไม่ได้มาตลอด และต่อให้เขียนสำเร็จครูก็ยังล็อกอินไม่ได้
-      // ฝั่งเซิร์ฟเวอร์จะตั้งสถานะ reset_by_admin + วันหมดอายุ 24 ชม. ให้เอง
-      await _firebaseService.adminResetPassword(
-          user['id_user'] ?? user['id'], resetCode);
-
-      if (mounted) {
-        showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-            title: Row(children: [
-              const Icon(Icons.check_circle, color: Colors.green, size: 22),
-              const SizedBox(width: 8),
-              Text('รีเซ็ตสำเร็จ', style: GoogleFonts.sarabun(fontWeight: FontWeight.bold)),
-            ]),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('รหัสชั่วคราวสำหรับ ${user['fullName'] ?? user['username']}:',
-                    style: GoogleFonts.sarabun(fontSize: 13, color: Colors.blueGrey)),
-                const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 20),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF1F5F9),
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: SelectableText(resetCode,
-                      style: GoogleFonts.sarabun(
-                          fontSize: 28, fontWeight: FontWeight.bold,
-                          letterSpacing: 4, color: Colors.indigo.shade900)),
-                ),
-                const SizedBox(height: 12),
-                Text('กรุณาแจ้งรหัสนี้ให้ครูเจ้าของบัญชีครับ',
-                    style: GoogleFonts.sarabun(fontSize: 12, color: Colors.blueGrey)),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: Text('ตกลง', style: GoogleFonts.sarabun(fontWeight: FontWeight.bold, color: Colors.green)),
-              ),
-            ],
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('เกิดข้อผิดพลาด: $e', style: GoogleFonts.sarabun()),
-          backgroundColor: Colors.red,
-        ));
-      }
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
+  Future<void> _cancelReset(Map<String, dynamic> request) async {
+    if (await cancelForgotPasswordRequest(context, request)) _reload();
   }
 
   @override
@@ -130,9 +47,9 @@ class _MobilePasswordResetScreenState extends State<MobilePasswordResetScreen> {
         surfaceTintColor: Colors.transparent,
       ),
       body: FutureBuilder<List<Map<String, dynamic>>>(
-        future: _firebaseService.getPendingResetsFromSupabase(),
+        future: _future,
         builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting || _isLoading) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
 
@@ -157,7 +74,7 @@ class _MobilePasswordResetScreenState extends State<MobilePasswordResetScreen> {
                     Text('ไม่มีรายการรอดำเนินการ',
                         style: GoogleFonts.sarabun(fontSize: 18, fontWeight: FontWeight.bold, color: const Color(0xFF0F172A))),
                     const SizedBox(height: 8),
-                    Text('ขณะนี้ไม่มีครูที่แจ้งลืมรหัสผ่านรอการอนุมัติครับ',
+                    Text('ขณะนี้ไม่มีผู้แจ้งลืมรหัสผ่านรอการอนุมัติ',
                         textAlign: TextAlign.center,
                         style: GoogleFonts.sarabun(fontSize: 13, color: Colors.blueGrey)),
                   ],
@@ -186,7 +103,7 @@ class _MobilePasswordResetScreenState extends State<MobilePasswordResetScreen> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
-                        'รอดำเนินการ ${docs.length} รายการ — กรุณารีเซ็ตรหัสผ่านให้ครูครับ',
+                        'แจ้งลืมรหัสผ่าน ${docs.length} รายการ — อนุมัติแล้วรหัส = เลข 6 หลักท้ายบัตร',
                         style: GoogleFonts.sarabun(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
                       ),
                     ),
@@ -236,7 +153,7 @@ class _MobilePasswordResetScreenState extends State<MobilePasswordResetScreen> {
                                   children: [
                                     Text(user['fullName'] ?? user['username'] ?? '-',
                                         style: GoogleFonts.sarabun(fontSize: 15, fontWeight: FontWeight.bold)),
-                                    Text(user['position'] ?? 'ครู',
+                                    Text((user['username'] ?? '-').toString(),
                                         style: GoogleFonts.sarabun(fontSize: 12, color: Colors.black54)),
                                   ],
                                 ),
@@ -256,20 +173,15 @@ class _MobilePasswordResetScreenState extends State<MobilePasswordResetScreen> {
                           const SizedBox(height: 12),
                           const Divider(height: 1, color: Color(0xFFF1F5F9)),
                           const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('กลุ่มสาระฯ',
-                                        style: GoogleFonts.sarabun(fontSize: 10, color: Colors.black38)),
-                                    Text(user['department'] ?? '-',
-                                        style: GoogleFonts.sarabun(fontSize: 12, color: Colors.blueGrey)),
-                                  ],
-                                ),
-                              ),
-                            ],
+                          Text(
+                            user['has_citizen_id'] == true
+                                ? 'มีเลขบัตรประชาชนในระบบแล้ว — อนุมัติได้'
+                                : 'ยังไม่มีเลขบัตรประชาชน — บันทึกเลขบัตรก่อนจึงอนุมัติได้',
+                            style: GoogleFonts.sarabun(
+                                fontSize: 12,
+                                color: user['has_citizen_id'] == true
+                                    ? Colors.green.shade700
+                                    : Colors.red.shade700),
                           ),
                           const SizedBox(height: 12),
                           SizedBox(
@@ -277,16 +189,23 @@ class _MobilePasswordResetScreenState extends State<MobilePasswordResetScreen> {
                             child: ElevatedButton.icon(
                               onPressed: () => _approveReset(user),
                               icon: const Icon(Icons.key_rounded, size: 18),
-                              label: Text('อนุมัติการรีเซ็ตรหัสผ่าน',
+                              label: Text('อนุมัติ (รหัส = เลขท้ายบัตร 6 หลัก)',
                                   style: GoogleFonts.sarabun(fontWeight: FontWeight.bold, fontSize: 14)),
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.red.shade600,
+                                backgroundColor: user['has_citizen_id'] == true
+                                    ? const Color(0xFF1E3A8A)
+                                    : Colors.grey,
                                 foregroundColor: Colors.white,
                                 padding: const EdgeInsets.symmetric(vertical: 14),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                                 elevation: 0,
                               ),
                             ),
+                          ),
+                          TextButton(
+                            onPressed: () => _cancelReset(user),
+                            child: Text('ยกเลิกคำขอ',
+                                style: GoogleFonts.sarabun(color: Colors.blueGrey)),
                           ),
                         ],
                       ),

@@ -22,6 +22,7 @@ import {
   type School,
 } from './supabase';
 import LoginPage, { DELETED_USER_NOTICE_KEY } from './pages/LoginPage';
+import CidPasswordChoice from './pages/CidPasswordChoice';
 import RegisterPage from './pages/RegisterPage';
 import DemoSchoolPage from './pages/DemoSchoolPage';
 import DashboardPage from './pages/DashboardPage';
@@ -80,6 +81,8 @@ export default function App() {
   const [landedSuper, setLandedSuper] = useState(false);
   const [hydratingSso, setHydratingSso] = useState(true);
   const [session, setSession] = useState<Session | null>(null);
+  // ลืมรหัส → เจ้าหน้าที่อนุมัติแล้ว รหัส = เลขท้ายบัตร 6 หลัก ต้องเลือกใช้ต่อ / ตั้งใหม่ก่อน
+  const [cidResetPending, setCidResetPending] = useState(false);
   const [access, setAccess] = useState<Access | null>(null);
   const [userName, setUserName] = useState('ผู้ใช้งาน');
   const [userRoleId, setUserRoleId] = useState<number | null>(null);
@@ -164,7 +167,7 @@ export default function App() {
           // ค้นด้วย auth_uid ของบัญชีที่ล็อกอิน (เหมือนด่านตรวจของแอปวันลา) ปลอมเป็นคนอื่นไม่ได้
           supabase
             .from('Teachers')
-            .select('id_user, fullName, id_role')
+            .select('id_user, fullName, id_role, forgotPasswordStatus')
             .eq('auth_uid', session.user.id)
             .limit(1)
             .maybeSingle(),
@@ -214,6 +217,10 @@ export default function App() {
         roleRow?.Accessrights ||
         (isSuperUser || adminRes.data === true ? 'ผู้ดูแลระบบ' : 'ผู้ใช้งาน');
 
+      setCidResetPending(
+        (teacherRes.data as { forgotPasswordStatus?: string | null } | null)
+          ?.forgotPasswordStatus === 'cid_reset',
+      );
       setUserName(resolvedFullName);
       setUserRoleId(resolvedRoleId);
 
@@ -412,6 +419,18 @@ export default function App() {
       <CenterScreen>
         <p className="text-sm text-slate-500">กำลังโหลดข้อมูลโรงเรียน...</p>
       </CenterScreen>
+    );
+  }
+
+  if (cidResetPending && !isEmbeddedInLeaveApp()) {
+    return (
+      <CidPasswordChoice
+        onDone={() => setCidResetPending(false)}
+        onSignOut={() => {
+          clearAllSsoSessions();
+          supabase.auth.signOut();
+        }}
+      />
     );
   }
 
