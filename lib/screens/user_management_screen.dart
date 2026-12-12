@@ -302,6 +302,17 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
     _syncCurrentUserRole().whenComplete(_loadDropdownData);
     _loadLineSettings();
     _loadPendingResets();
+    // แจ้งลืมรหัสเข้ามา → แถวเด้งขึ้นบนสุดเองไม่ต้องรีเฟรช
+    _stopResetLive =
+        _firebaseService.onPasswordResetRequestsChanged(_loadPendingResets);
+  }
+
+  VoidCallback? _stopResetLive;
+
+  @override
+  void dispose() {
+    _stopResetLive?.call();
+    super.dispose();
   }
 
   Future<void> _loadLineSettings() async {

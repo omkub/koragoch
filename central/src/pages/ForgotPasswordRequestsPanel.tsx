@@ -47,6 +47,28 @@ export default function ForgotPasswordRequestsPanel({
     void load();
   }, [load, refreshKey]);
 
+  // แจ้งลืมรหัสใหม่ / อนุมัติจากเครื่องอื่น → เด้งขึ้นเองไม่ต้องรีเฟรช
+  // (supabase/password_reset_realtime.sql · RLS กรองเฉพาะโรงเรียนที่เป็นแอดมิน)
+  useEffect(() => {
+    if (schoolId == null) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const channel = supabase
+      .channel(`pw-reset-${schoolId}-${Date.now()}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'PasswordResetRequests' },
+        () => {
+          clearTimeout(timer);
+          timer = setTimeout(() => void load(), 400);
+        },
+      )
+      .subscribe();
+    return () => {
+      clearTimeout(timer);
+      void supabase.removeChannel(channel);
+    };
+  }, [schoolId, load]);
+
   async function act(row: ResetRequest, action: 'approve' | 'cancel') {
     const name = row.fullName || row.username || '-';
     const ok = window.confirm(
