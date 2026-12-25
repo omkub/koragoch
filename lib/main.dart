@@ -236,6 +236,12 @@ class _MyAppState extends State<MyApp> {
       }
     } catch (e) {
       debugPrint("Startup Error: $e");
+    } finally {
+      // รู้ผลแล้ว (เข้าได้ = หน้าหลัก / ไม่ได้ = หน้าล็อกอิน) → รอวาดหน้านั้นเสร็จ
+      // แล้วค่อยปิดหน้า "กำลังเข้าสู่ระบบ" ไม่ให้หน้าล็อกอินแวบขึ้นมา
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => platform.hideResumeScreen());
+      WidgetsBinding.instance.scheduleFrame();
     }
   }
 

@@ -292,6 +292,116 @@
   </script>
 </head>
 <body>
+  <!--
+    หน้า "กำลังเข้าสู่ระบบ" ตอนกลับเข้า app มือถือทั้งที่ยังล็อกอินค้างอยู่
+    ขึ้นทันทีก่อน Flutter โหลดเสร็จ (แทนจอขาว + หน้าล็อกอินที่แวบขึ้นมา) แล้วเฟดออก
+    เมื่อ lib/main.dart เช็ก session เสร็จ (koragochResumeDone) ไม่ว่าเข้าได้หรือไม่ได้
+    เป็น HTML/CSS ล้วน: ลื่นระหว่างโหลดตัวแอป และไม่เพิ่มงานวาดภาพของ Flutter บน iPhone
+    เฉพาะจอแคบกว่า 1100px (app PC ไม่ขึ้น) และเครื่องที่ล็อกอินค้างเท่านั้น
+  -->
+  <style>
+    #kg-resume {
+      position: fixed; inset: 0; z-index: 99999;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 24px; box-sizing: border-box; text-align: center;
+      background: linear-gradient(160deg, #0F172A, #1E293B); color: #fff;
+      font-family: Sarabun, 'Sukhumvit Set', 'Noto Sans Thai', sans-serif;
+      transition: opacity .35s ease;
+    }
+    #kg-resume.done { opacity: 0; pointer-events: none; }
+    #kg-resume .badge { position: relative; width: 112px; height: 112px; animation: kg-pop .5s cubic-bezier(.2,.8,.3,1) both; }
+    #kg-resume .disc {
+      position: absolute; inset: 10px; border-radius: 50%; background: #fff;
+      display: flex; align-items: center; justify-content: center; overflow: hidden;
+    }
+    #kg-resume .disc img { width: 66px; height: 66px; object-fit: contain; }
+    #kg-resume .disc svg { width: 44px; height: 44px; fill: #1E3A8A; }
+    #kg-resume .ring {
+      position: absolute; inset: 0; border-radius: 50%; box-sizing: border-box;
+      border: 3px solid rgba(255,255,255,.16); border-top-color: #fff;
+      animation: kg-spin 1s linear infinite;
+    }
+    #kg-resume .hello { margin: 28px 0 0; font-size: 14px; color: rgba(255,255,255,.72); animation: kg-rise .45s .12s ease-out both; }
+    #kg-resume .name { margin: 4px 0 0; font-size: 20px; line-height: 1.5; font-weight: 600; overflow-wrap: anywhere; animation: kg-rise .45s .2s ease-out both; }
+    #kg-resume .status { margin: 20px 0 0; font-size: 14px; color: rgba(255,255,255,.72); animation: kg-rise .45s .28s ease-out both; }
+    #kg-resume button {
+      margin-top: 16px; min-height: 44px; padding: 0 24px; border-radius: 8px;
+      border: 1px solid rgba(255,255,255,.4); background: transparent; color: #fff; font: inherit; font-size: 14px;
+    }
+    @keyframes kg-spin { to { transform: rotate(360deg); } }
+    @keyframes kg-pop { from { opacity: 0; transform: scale(.85); } }
+    @keyframes kg-rise { from { opacity: 0; transform: translateY(10px); } }
+    @media (prefers-reduced-motion: reduce) {
+      #kg-resume .badge, #kg-resume .hello, #kg-resume .name, #kg-resume .status { animation: none; }
+      #kg-resume .ring { animation-duration: 4s; }
+    }
+  </style>
+  <script>
+    (function() {
+      window.koragochResumeDone = function() {};
+      try {
+        // ค่าที่ SharedPreferences ของ Flutter เก็บไว้ (คีย์ flutter.* เป็น JSON)
+        var pref = function(key) {
+          try { return JSON.parse(localStorage.getItem('flutter.' + key)); } catch (e) { return null; }
+        };
+        if (window.innerWidth >= 1100 || pref('isLoggedIn') !== true) return;
+
+        var el = function(tag, cls, text) {
+          var n = document.createElement(tag);
+          if (cls) n.className = cls;
+          if (text) n.textContent = text;
+          return n;
+        };
+        var box = el('div');
+        box.id = 'kg-resume';
+        box.setAttribute('role', 'status');
+        var badge = el('div', 'badge');
+        var disc = el('div', 'disc');
+        var icon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13.18v4L12 21l7-3.82v-4L12 17l-7-3.82zM12 3 1 9l11 6 9-4.91V17h2V9L12 3z"/></svg>';
+        disc.innerHTML = icon;
+
+        // โลโก้: data URL หรือลิงก์ Google Drive (ผ่านพร็อกซีเดียวกับ profile_image.dart)
+        var logo = pref('schoolLogo');
+        if (typeof logo === 'string' && /^(https?:|data:image)/.test(logo)) {
+          var id = /(drive|docs)\.(google|usercontent\.google)\.com/.test(logo) &&
+            (/\/d\/([\w-]{10,})/.exec(logo) || /[?&]id=([\w-]{10,})/.exec(logo));
+          var img = new Image();
+          img.alt = '';
+          img.onload = function() { disc.innerHTML = ''; disc.appendChild(img); };
+          img.src = id ? 'https://wsrv.nl/?url=drive.google.com/uc%3Fid%3D' + id[1] + '&w=200' : logo;
+        }
+        badge.appendChild(disc);
+        badge.appendChild(el('div', 'ring'));
+        box.appendChild(badge);
+        box.appendChild(el('p', 'hello', 'ยินดีต้อนรับกลับ'));
+        var name = pref('currentUser');
+        if (typeof name === 'string' && name.trim()) box.appendChild(el('p', 'name', name.trim()));
+        var status = el('p', 'status', 'กำลังเข้าสู่ระบบ');
+        box.appendChild(status);
+        document.body.appendChild(box);
+
+        var slow = setTimeout(function() { status.textContent = 'อินเทอร์เน็ตช้า กำลังโหลดต่อ'; }, 10000);
+        var retry = setTimeout(function() {
+          var b = el('button', '', 'โหลดใหม่');
+          b.onclick = function() { location.reload(); };
+          box.appendChild(b);
+        }, 30000);
+        var closed = false;
+        window.koragochResumeDone = function() {
+          if (closed) return;
+          closed = true;
+          clearTimeout(slow);
+          clearTimeout(retry);
+          box.classList.add('done');
+          setTimeout(function() { box.remove(); }, 400);
+        };
+        // แอปขึ้นแล้วแต่เช็ก session ค้าง (เน็ตหลุด) → เปิดหน้าล็อกอินให้ใช้ ไม่ค้างหน้านี้
+        window.addEventListener('flutter-first-frame', function() {
+          setTimeout(function() { window.koragochResumeDone(); }, 15000);
+        });
+      } catch (e) {}
+    })();
+  </script>
   <script>
     (function() {
       var cleanupKey = 'school_leave_sw_cleanup_version';
