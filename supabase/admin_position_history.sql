@@ -112,7 +112,9 @@ stable
 security definer
 set search_path = public
 as $$
-  select auth.uid() is null
+  -- ห้ามใช้ auth.uid() is null: คนนอกที่ไม่ได้ล็อกอินก็ได้ null (ดู security_fix_anon_functions.sql)
+  select session_user <> 'authenticator'
+      or coalesce(auth.role(), '') = 'service_role'
       or public.is_super_admin()
       or (public.is_admin() and p_id_school = public.current_school_id());
 $$;
