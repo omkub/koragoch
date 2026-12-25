@@ -210,6 +210,14 @@ void reloadApp() {
   }
 }
 
+/// ปิดหน้า "กำลังเข้าสู่ระบบ" ที่คลุมอยู่ตอนกลับเข้า app มือถือ
+/// (koragochResumeDone ใน web/index.html — ไม่ได้ขึ้นอยู่ = ไม่ทำอะไร)
+void hideResumeScreen() {
+  try {
+    globalContext.callMethod<JSAny?>('koragochResumeDone'.toJS);
+  } catch (_) {}
+}
+
 /// สถานะแจ้งเตือนแบบแอปของเครื่องนี้ (koragochPushState ใน web/index.html)
 /// 'on' | 'off' | 'denied' | 'unsupported' | 'needs-install'
 Future<String> pushState() => _callPromise('koragochPushState');

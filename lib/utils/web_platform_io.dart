@@ -82,6 +82,9 @@ Future<String> promptInstall() async => 'unavailable';
 /// นอกเว็บอัปเดตผ่านสโตร์ — ไม่มีอะไรให้โหลดใหม่
 void reloadApp() {}
 
+/// หน้า "กำลังเข้าสู่ระบบ" มีเฉพาะบนเว็บ (web/index.html)
+void hideResumeScreen() {}
+
 /// Web Push มีเฉพาะบนเว็บ
 Future<String> pushState() async => 'unsupported';
 Future<String> pushPermission() async => 'unsupported';
