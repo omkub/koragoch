@@ -352,21 +352,25 @@ class _MobileMainLayoutState extends State<MobileMainLayout> {
         child: SafeArea(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            child: BottomNavigationBar(
-              currentIndex: currentNavIndex < 0 ? 0 : currentNavIndex,
-              onTap: (index) {
-                setState(() => _selectedMenuIndex = navMenus[index]);
-              },
-              backgroundColor: Colors.transparent,
-              elevation: 0,
-              selectedItemColor: const Color(0xFF2563EB),
-              unselectedItemColor: const Color(0xFF94A3B8),
-              selectedLabelStyle: GoogleFonts.sarabun(
-                  fontWeight: FontWeight.w700, fontSize: 11),
-              unselectedLabelStyle: GoogleFonts.sarabun(
-                  fontWeight: FontWeight.w500, fontSize: 11),
-              type: BottomNavigationBarType.fixed,
-              items: navMenus.map(_buildNavItem).toList(),
+            child: MobileNavScroller(
+              itemCount: navMenus.length,
+              selectedIndex: currentNavIndex < 0 ? 0 : currentNavIndex,
+              child: BottomNavigationBar(
+                currentIndex: currentNavIndex < 0 ? 0 : currentNavIndex,
+                onTap: (index) {
+                  setState(() => _selectedMenuIndex = navMenus[index]);
+                },
+                backgroundColor: Colors.transparent,
+                elevation: 0,
+                selectedItemColor: const Color(0xFF2563EB),
+                unselectedItemColor: const Color(0xFF94A3B8),
+                selectedLabelStyle: GoogleFonts.sarabun(
+                    fontWeight: FontWeight.w700, fontSize: 11),
+                unselectedLabelStyle: GoogleFonts.sarabun(
+                    fontWeight: FontWeight.w500, fontSize: 11),
+                type: BottomNavigationBarType.fixed,
+                items: navMenus.map(_buildNavItem).toList(),
+              ),
             ),
           ),
         ),
@@ -381,5 +385,90 @@ class _MobileMainLayoutState extends State<MobileMainLayout> {
     }
 
     return _buildMobileScaffold(_permissionData);
+  }
+}
+
+/// แถบเมนูล่าง: พอดีจอ = แสดงตามเดิม · เมนูเยอะจนชื่อเบียดกัน (เช่น แอดมิน
+/// 10 เมนู) = เลื่อนซ้าย-ขวาได้ โชว์เมนูสุดท้ายครึ่งเดียวให้รู้ว่ายังมีต่อ
+/// และเลื่อนให้เห็นเมนูที่เลือกอยู่เสมอ
+class MobileNavScroller extends StatefulWidget {
+  const MobileNavScroller({
+    super.key,
+    required this.itemCount,
+    required this.selectedIndex,
+    required this.child,
+  });
+
+  final int itemCount;
+  final int selectedIndex;
+  final Widget child;
+
+  /// กว้างต่อเมนูที่ชื่อยาวสุด ("เข้าใช้งาน") ยังไม่ถูกตัด
+  static const minItemWidth = 58.0;
+
+  /// ความกว้างต่อเมนู — null = พอดีจอ ไม่ต้องเลื่อน
+  static double? scrollItemWidth(double width, int count) {
+    if (count == 0 || width / count >= minItemWidth) return null;
+    final visible = (width / minItemWidth - 0.5).floorToDouble() + 0.5;
+    return width / visible;
+  }
+
+  @override
+  State<MobileNavScroller> createState() => _MobileNavScrollerState();
+}
+
+class _MobileNavScrollerState extends State<MobileNavScroller> {
+  final _controller = ScrollController();
+  double? _itemWidth;
+
+  @override
+  void initState() {
+    super.initState();
+    _showSelected();
+  }
+
+  @override
+  void didUpdateWidget(MobileNavScroller old) {
+    super.didUpdateWidget(old);
+    if (old.selectedIndex != widget.selectedIndex ||
+        old.itemCount != widget.itemCount) {
+      _showSelected();
+    }
+  }
+
+  void _showSelected() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final w = _itemWidth;
+      if (!mounted || w == null || !_controller.hasClients) return;
+      final position = _controller.position;
+      final center = (widget.selectedIndex + 0.5) * w;
+      _controller.animateTo(
+        (center - position.viewportDimension / 2)
+            .clamp(0.0, position.maxScrollExtent),
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final w = MobileNavScroller.scrollItemWidth(
+          constraints.maxWidth, widget.itemCount);
+      _itemWidth = w;
+      if (w == null) return widget.child;
+      return SingleChildScrollView(
+        controller: _controller,
+        scrollDirection: Axis.horizontal,
+        child: SizedBox(width: w * widget.itemCount, child: widget.child),
+      );
+    });
   }
 }

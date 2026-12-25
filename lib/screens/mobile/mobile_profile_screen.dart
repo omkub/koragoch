@@ -678,16 +678,11 @@ class _MobileProfileScreenState extends State<MobileProfileScreen> {
               Icons.person_outline_rounded, "ชื่อ-นามสกุล", _fullNameController,
               isEdit: _isEditing),
           const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                  child: _buildInfoItem(Icons.account_circle_outlined,
-                      "ชื่อผู้ใช้งาน (Username)", _usernameController,
-                      isEdit: false)),
-              const SizedBox(width: 16),
-              Expanded(child: _buildPasswordItem()),
-            ],
-          ),
+          _buildInfoItem(Icons.account_circle_outlined,
+              "ชื่อผู้ใช้งาน (Username)", _usernameController,
+              isEdit: false),
+          const SizedBox(height: 16),
+          _buildPasswordItem(),
           const SizedBox(height: 16),
           _buildDropdownItem(
               Icons.work_outline_rounded,
@@ -749,12 +744,18 @@ class _MobileProfileScreenState extends State<MobileProfileScreen> {
             ),
             child: Row(
               children: [
-                Text('••••••••',
-                    style: GoogleFonts.sarabun(
-                        fontSize: 15,
-                        letterSpacing: 2,
-                        color: const Color(0xFF94A3B8))),
-                const Spacer(),
+                // จอแคบ: ย่อจุดก่อน ข้อความ "เปลี่ยนรหัสผ่าน" ต้องเห็นครบ
+                Expanded(
+                  child: Text('••••••••',
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.clip,
+                      style: GoogleFonts.sarabun(
+                          fontSize: 15,
+                          letterSpacing: 2,
+                          color: const Color(0xFF94A3B8))),
+                ),
+                const SizedBox(width: 8),
                 Text('เปลี่ยนรหัสผ่าน',
                     style: GoogleFonts.sarabun(
                         fontSize: 13,
