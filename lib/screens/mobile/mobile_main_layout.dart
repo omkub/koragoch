@@ -176,7 +176,7 @@ class _MobileMainLayoutState extends State<MobileMainLayout> {
       case 5:
         return const PersonnelScreen();
       case 7:
-        return const LoginLogsScreen();
+        return const LoginLogsScreen(appStyle: true);
       case 8:
         return const MobileCalendarScreen();
       case 9:

@@ -95,12 +95,17 @@ class _LoginLogsScreenState extends State<LoginLogsScreen> {
     } catch (e) {
       debugPrint('Error loading login log lookups: $e');
       if (mounted) {
-        setState(() => _isRoundsLoading = false);
+        setState(() {
+          _isRoundsLoading = false;
+          // มือถือ: โหลดรอบงบไม่ได้ก็ยังแสดงรายการ ไม่หมุนค้าง
+          if (widget.appStyle) _refreshLoginLogsStream();
+        });
       }
     }
   }
 
-  /// หน้าตาใหม่บนมือถือ — รายการเลื่อนลงต่อเนื่อง
+  /// หน้าตาบนมือถือ (แบบใหม่ + แบบเดิม) — คอลัมน์เดียว แยกรายการตามวัน
+  /// สร้างแถวเฉพาะที่เห็นบนจอ (SliverList.builder) รายการเยอะก็ไม่กินหน่วยความจำ
   Widget _buildAppStyle() {
     if (_loginLogsStream == null) {
       return const Center(child: CircularProgressIndicator());
@@ -108,73 +113,416 @@ class _LoginLogsScreenState extends State<LoginLogsScreen> {
     return StreamBuilder<List<Map<String, dynamic>>>(
       stream: _loginLogsStream,
       builder: (context, snapshot) {
-        final logs = (snapshot.data ?? [])
-            .where((log) => log['fullName'] != 'ผู้ดูแลระบบ')
-            .where(_matchesFilters)
-            .toList();
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-          children: [
-            if (!_isRoundsLoading && _allRounds.isNotEmpty) ...[
-              _buildRoundSelector(),
-              const SizedBox(height: 10),
-            ],
-            TextField(
-              onChanged: (v) => setState(() => _searchQuery = v),
-              decoration: InputDecoration(
-                hintText: 'ค้นหาชื่อ / username',
-                hintStyle: GoogleFonts.sarabun(fontSize: 14),
-                prefixIcon: const Icon(Icons.search_rounded),
-                isDense: true,
-                filled: true,
-                fillColor: Colors.white,
-                border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: const BorderSide(color: Color(0xFFE0E3E6))),
-                enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: const BorderSide(color: Color(0xFFE0E3E6))),
+        final loading = snapshot.connectionState == ConnectionState.waiting;
+        final allLogs = loading
+            ? const <Map<String, dynamic>>[]
+            : (snapshot.data ?? [])
+                .where((log) => log['fullName'] != 'ผู้ดูแลระบบ')
+                .toList();
+        // ผ่านทุกตัวกรองยกเว้นช่วงเวลา — ตัวเลขบนแถบช่วงเวลาจึงตรงกับรายการเสมอ
+        final anyTime = allLogs.where(_matchesExceptTime).toList();
+        final logs =
+            anyTime.where((log) => _inTimeRange(log, _timeFilter)).toList();
+
+        // หัววัน (String) สลับกับรายการของวันนั้น
+        final rows = <Object>[];
+        String? lastDay;
+        for (final log in logs) {
+          final day = _dayHeading(log);
+          if (day != lastDay) {
+            rows.add(day);
+            lastDay = day;
+          }
+          rows.add(log);
+        }
+
+        return RefreshIndicator(
+          color: AppColors.accent,
+          onRefresh: () async => setState(_refreshLoginLogsStream),
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (!_isRoundsLoading && _allRounds.isNotEmpty) ...[
+                        _buildMobileRoundPicker(),
+                        const SizedBox(height: 12),
+                      ],
+                      _buildMobileTimeTabs(anyTime, loading: loading),
+                      const SizedBox(height: 12),
+                      _buildMobileSearchRow(allLogs),
+                    ],
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-                snapshot.connectionState == ConnectionState.waiting
-                    ? 'กำลังโหลด...'
-                    : 'การเข้าใช้งาน ${logs.length} รายการ',
-                style: GoogleFonts.sarabun(
-                    fontSize: 13, color: const Color(0xFF717783))),
-            const SizedBox(height: 8),
-            for (final log in logs.take(300)) ...[
-              _buildLogCard(log),
-              const SizedBox(height: 8),
+              if (loading)
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (rows.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
+                    child: Text(
+                        allLogs.isEmpty
+                            ? 'ยังไม่มีการเข้าใช้งานในรอบนี้'
+                            : 'ไม่พบรายการตามตัวกรอง',
+                        style: AppText.secondary),
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                  sliver: SliverList.builder(
+                    itemCount: rows.length,
+                    itemBuilder: (context, i) {
+                      final row = rows[i];
+                      if (row is String) {
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 20, bottom: 8),
+                          child: Text(row, style: AppText.section),
+                        );
+                      }
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: _buildLogCard(row as Map<String, dynamic>),
+                      );
+                    },
+                  ),
+                ),
             ],
-          ],
+          ),
         );
       },
     );
   }
 
+  String _dayHeading(Map<String, dynamic> log) {
+    final date = _logDate(log);
+    if (date == null) return 'ไม่ระบุวันที่';
+    final now = DateTime.now();
+    final days = DateTime.utc(now.year, now.month, now.day)
+        .difference(DateTime.utc(date.year, date.month, date.day))
+        .inDays;
+    final text = _formatLogThaiDate(log);
+    if (days == 0) return 'วันนี้ $text';
+    if (days == 1) return 'เมื่อวาน $text';
+    return text;
+  }
+
+  Widget _buildMobileRoundPicker() {
+    final selectedId = _selectedRound?['id'];
+    final index = _allRounds.indexWhere((r) => r['id'] == selectedId);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: appCardDecoration(),
+      child: Row(
+        children: [
+          const Icon(Icons.calendar_month_rounded,
+              size: 20, color: AppColors.accent),
+          const SizedBox(width: 12),
+          Expanded(
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<int>(
+                value: index < 0 ? null : index,
+                isExpanded: true,
+                itemHeight: 60,
+                borderRadius: BorderRadius.circular(AppRadius.card),
+                icon: const Icon(Icons.keyboard_arrow_down_rounded,
+                    color: AppColors.textMuted),
+                hint: Text('เลือกรอบงบประมาณ', style: AppText.secondary),
+                items: [
+                  for (var i = 0; i < _allRounds.length; i++)
+                    DropdownMenuItem(
+                      value: i,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                              'ปีงบ ${_allRounds[i]['year']} รอบที่ ${_allRounds[i]['round']}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppText.section),
+                          Text(
+                              '${FirebaseService.formatThaiDate(_allRounds[i]['startDate'])} - ${FirebaseService.formatThaiDate(_allRounds[i]['endDate'])}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppText.meta),
+                        ],
+                      ),
+                    ),
+                ],
+                onChanged: (i) {
+                  if (i == null) return;
+                  setState(() {
+                    _selectedRound = _allRounds[i];
+                    _timeFilter = 'ทั้งหมด';
+                    _refreshLoginLogsStream();
+                  });
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// ช่วงเวลา + จำนวนรายการ — แตะเพื่อกรอง
+  Widget _buildMobileTimeTabs(List<Map<String, dynamic>> logs,
+      {required bool loading}) {
+    const labels = {
+      'วันนี้': 'วันนี้',
+      '7 วันล่าสุด': '7 วัน',
+      'เดือนนี้': 'เดือนนี้',
+      'ทั้งหมด': 'ทั้งรอบ',
+    };
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: appCardDecoration(),
+      child: Row(
+        children: [
+          for (final e in labels.entries)
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: _timeFilter == e.key,
+                child: Material(
+                  color: _timeFilter == e.key
+                      ? AppColors.accentSoft
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                    onTap: () => setState(() => _timeFilter = e.key),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Column(
+                        children: [
+                          Text(
+                              loading
+                                  ? '-'
+                                  : '${logs.where((l) => _inTimeRange(l, e.key)).length}',
+                              style: AppText.figure(18,
+                                  weight: FontWeight.w600,
+                                  color: _timeFilter == e.key
+                                      ? AppColors.accent
+                                      : AppColors.text)),
+                          Text(e.value,
+                              style: AppText.style(12,
+                                  color: _timeFilter == e.key
+                                      ? AppColors.accent
+                                      : AppColors.textMuted)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMobileSearchRow(List<Map<String, dynamic>> logs) {
+    final filterCount = (_departmentFilter != 'ทั้งหมด' ? 1 : 0) +
+        (_roleFilter != 'ทั้งหมด' ? 1 : 0);
+    final border = OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AppRadius.card),
+        borderSide: const BorderSide(color: AppColors.line));
+    return Row(
+      children: [
+        Expanded(
+          child: TextField(
+            controller: _searchController,
+            focusNode: _searchFocusNode,
+            onChanged: (v) => setState(() => _searchQuery = v),
+            // 16 = Safari บน iPhone ไม่ซูมหน้าตอนแตะช่องค้นหา
+            style: AppText.style(16),
+            decoration: InputDecoration(
+              hintText: 'ค้นหาชื่อหรือชื่อผู้ใช้',
+              hintStyle: AppText.style(14, color: AppColors.textMuted),
+              prefixIcon: const Icon(Icons.search_rounded,
+                  size: 20, color: AppColors.textMuted),
+              suffixIcon: _searchQuery.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'ล้างคำค้นหา',
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      onPressed: () => setState(() {
+                        _searchController.clear();
+                        _searchQuery = '';
+                      }),
+                    ),
+              filled: true,
+              fillColor: AppColors.card,
+              contentPadding: const EdgeInsets.symmetric(vertical: 12),
+              border: border,
+              enabledBorder: border,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Badge(
+          isLabelVisible: filterCount > 0,
+          label: Text('$filterCount'),
+          backgroundColor: AppColors.accent,
+          child: IconButton(
+            tooltip: 'ตัวกรอง',
+            onPressed: () => _openMobileFilters(logs),
+            icon: const Icon(Icons.tune_rounded, size: 20),
+            style: IconButton.styleFrom(
+              fixedSize: const Size(48, 48),
+              backgroundColor: AppColors.card,
+              foregroundColor: AppColors.accent,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppRadius.card),
+                side: const BorderSide(color: AppColors.line),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _openMobileFilters(List<Map<String, dynamic>> logs) {
+    final departments =
+        _filterItems(logs, _logDepartment, baseItems: _departmentOptions);
+    final roles = _filterItems(logs, (log) => log['role']?.toString() ?? 'ครู');
+    // รอบที่เพิ่งเปลี่ยนอาจไม่มีค่าที่เลือกไว้ — ช่องเลือกต้องมีค่านั้นในรายการเสมอ
+    if (!departments.contains(_departmentFilter)) {
+      departments.add(_departmentFilter);
+    }
+    if (!roles.contains(_roleFilter)) roles.add(_roleFilter);
+    _searchFocusNode.unfocus();
+
+    return showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.card,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setSheet) {
+        void apply(VoidCallback change) {
+          setState(change);
+          setSheet(() {});
+        }
+
+        Widget field(String label, String value, List<String> items,
+            ValueChanged<String> onChanged) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: AppText.label),
+              const SizedBox(height: 4),
+              DropdownButtonFormField<String>(
+                key: ValueKey('$label-$value'),
+                initialValue: value,
+                isExpanded: true,
+                style: AppText.body,
+                decoration: InputDecoration(
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppRadius.control)),
+                ),
+                items: [
+                  for (final item in items)
+                    DropdownMenuItem(
+                        value: item,
+                        child: Text(item,
+                            maxLines: 1, overflow: TextOverflow.ellipsis)),
+                ],
+                onChanged: (v) {
+                  if (v != null) onChanged(v);
+                },
+              ),
+            ],
+          );
+        }
+
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('ตัวกรอง', style: AppText.title),
+                const SizedBox(height: 16),
+                field('กลุ่มสาระ', _departmentFilter, departments,
+                    (v) => apply(() => _departmentFilter = v)),
+                const SizedBox(height: 16),
+                field('สิทธิ์', _roleFilter, roles,
+                    (v) => apply(() => _roleFilter = v)),
+                const SizedBox(height: 24),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => apply(() {
+                          _departmentFilter = 'ทั้งหมด';
+                          _roleFilter = 'ทั้งหมด';
+                        }),
+                        style: OutlinedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(48),
+                            foregroundColor: AppColors.accent),
+                        child: Text('ล้างค่า', style: GoogleFonts.sarabun()),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(48),
+                            backgroundColor: AppColors.accent),
+                        child: Text('ดูผลลัพธ์', style: GoogleFonts.sarabun()),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      }),
+    );
+  }
+
   Widget _buildLogCard(Map<String, dynamic> log) {
-    final isWeb = log['platform'] == 'Web';
+    // platform เป็น 'Web' ทุกแถว (app build เป็นเว็บ) — แยกมือถือ / คอมจาก userAgent
+    final onPhone = RegExp(r'iphone|ipad|android|mobile', caseSensitive: false)
+        .hasMatch((log['userAgent'] ?? '').toString());
+    final name = (log['fullName'] ?? '').toString().trim();
+    final username = (log['username'] ?? '').toString().trim();
+    final date = _logDate(log);
     return Container(
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFE0E3E6)),
-      ),
+      decoration: appCardDecoration(),
       child: Row(
         children: [
           Container(
-            width: 38,
-            height: 38,
+            width: 40,
+            height: 40,
             decoration: BoxDecoration(
-              color: isWeb ? const Color(0xFFDFF0FF) : const Color(0xFFE8F5E9),
-              borderRadius: BorderRadius.circular(10),
+              color: AppColors.raised,
+              borderRadius: BorderRadius.circular(AppRadius.control),
             ),
             child: Icon(
-                isWeb ? Icons.desktop_windows_outlined : Icons.smartphone_rounded,
-                color: isWeb ? const Color(0xFF0084FF) : AppColors.positive,
+                onPhone
+                    ? Icons.smartphone_rounded
+                    : Icons.desktop_windows_outlined,
+                semanticLabel: onPhone ? 'เข้าจากมือถือ' : 'เข้าจากคอมพิวเตอร์',
+                color: AppColors.textSecondary,
                 size: 20),
           ),
           const SizedBox(width: 12),
@@ -182,29 +530,21 @@ class _LoginLogsScreenState extends State<LoginLogsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(log['fullName'] ?? 'ไม่ระบุชื่อ',
+                Text(name.isEmpty ? 'ไม่ระบุชื่อ' : name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.sarabun(
-                        fontSize: 14, fontWeight: FontWeight.w600)),
-                Text('${log['role'] ?? 'ครู'} · ${log['username'] ?? '-'}',
+                    style: AppText.section),
+                Text(
+                    '${log['role'] ?? 'ครู'} · ${username.isEmpty ? '-' : username}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.sarabun(
-                        fontSize: 12, color: const Color(0xFF717783))),
+                    style: AppText.meta),
               ],
             ),
           ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(_formatLogThaiDate(log),
-                  style: GoogleFonts.sarabun(fontSize: 12)),
-              Text(_formatLogClock(log),
-                  style: GoogleFonts.sarabun(
-                      fontSize: 11, color: const Color(0xFF717783))),
-            ],
-          ),
+          const SizedBox(width: 8),
+          Text(date == null ? '-' : '${DateFormat('HH:mm').format(date)} น.',
+              style: AppText.figure(13, color: AppColors.textSecondary)),
         ],
       ),
     );
@@ -1057,45 +1397,46 @@ class _LoginLogsScreenState extends State<LoginLogsScreen> {
     );
   }
 
-  bool _matchesNonSearchFilters(Map<String, dynamic> log) {
+  bool _matchesDepartmentAndRole(Map<String, dynamic> log) {
     if (_departmentFilter != 'ทั้งหมด' &&
         _logDepartment(log) != _departmentFilter) {
       return false;
     }
 
-    if (_roleFilter != 'ทั้งหมด' &&
-        (log['role']?.toString() ?? 'ครู') != _roleFilter) {
-      return false;
-    }
+    return _roleFilter == 'ทั้งหมด' ||
+        (log['role']?.toString() ?? 'ครู') == _roleFilter;
+  }
 
-    if (_timeFilter == 'ทั้งหมด') return true;
+  bool _inTimeRange(Map<String, dynamic> log, String range) {
+    if (range == 'ทั้งหมด') return true;
     final date = _logDate(log);
     if (date == null) return false;
 
     final now = DateTime.now();
-    if (_timeFilter == 'วันนี้') {
+    if (range == 'วันนี้') {
       return date.year == now.year &&
           date.month == now.month &&
           date.day == now.day;
     }
-    if (_timeFilter == '7 วันล่าสุด') {
+    if (range == '7 วันล่าสุด') {
       return date.isAfter(now.subtract(const Duration(days: 7)));
     }
-    if (_timeFilter == 'เดือนนี้') {
+    if (range == 'เดือนนี้') {
       return date.year == now.year && date.month == now.month;
     }
     return true;
   }
 
-  bool _matchesFilters(Map<String, dynamic> log) {
+  bool _matchesExceptTime(Map<String, dynamic> log) {
     final search = _searchQuery.trim();
     final matchesSearch = search.isEmpty ||
         log['fullName'].toString().contains(search) ||
         log['username'].toString().contains(search);
-    if (!matchesSearch) return false;
-
-    return _matchesNonSearchFilters(log);
+    return matchesSearch && _matchesDepartmentAndRole(log);
   }
+
+  bool _matchesFilters(Map<String, dynamic> log) =>
+      _matchesExceptTime(log) && _inTimeRange(log, _timeFilter);
 
   List<String> _filterItems(
     List<Map<String, dynamic>> logs,
