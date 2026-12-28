@@ -8,7 +8,7 @@ library;
 import 'package:flutter/material.dart';
 
 import '../../services/firebase_service.dart';
-import '../../theme/app_tokens.dart';
+import 'theme/m_tokens.dart';
 
 enum LeaveStatusGroup { pending, approved, returned }
 
@@ -17,6 +17,7 @@ class LeaveStatus {
 
   static const approveTo = 'ส่งใบแล้ว';
   static const returnTo = 'ยังไม่ส่ง';
+  static const pending = 'รอพิจารณา';
 
   static String of(Map<String, dynamic> leave) =>
       (leave['status'] ?? 'รอพิจารณา').toString();
@@ -36,16 +37,31 @@ class LeaveStatus {
     return LeaveStatusGroup.returned;
   }
 
-  /// โทนหมึกของตรายางสถานะ
-  static StampTone tone(String s) => switch (group(s)) {
-        LeaveStatusGroup.approved => StampTone.approved,
-        LeaveStatusGroup.pending => StampTone.pending,
-        LeaveStatusGroup.returned => StampTone.returned,
+  /// คำที่แสดงบนจอแบบใหม่ (ค่าในฐานข้อมูลยังเป็นคำเดิม แบบเดิม / PC ใช้อยู่)
+  static String label(String s) {
+    if (s.isEmpty) return '-';
+    if (isApproved(s)) return 'อนุมัติแล้ว';
+    if (s == returnTo || s.contains('ไม่')) return 'ไม่อนุมัติ';
+    return s;
+  }
+
+  /// โทนสีของป้ายสถานะ
+  static MTone tone(String s) => switch (group(s)) {
+        LeaveStatusGroup.approved => MTone.approved,
+        LeaveStatusGroup.pending => MTone.pending,
+        LeaveStatusGroup.returned => MTone.returned,
       };
 
-  /// ตรายางสถานะของใบลา (ลายเซ็นของระบบ)
+  /// ป้ายสถานะของใบลา
   static Widget stamp(String s, {bool large = false}) =>
-      StatusStamp(s.isEmpty ? '-' : s, tone: tone(s), large: large);
+      MStatusPill(label(s), tone: tone(s), large: large);
+}
+
+/// ช่วงวันที่ของใบลา เช่น "6 ธันวาคม 2569 – 7 ธันวาคม 2569"
+String leaveRangeText(Map<String, dynamic> l) {
+  final start = FirebaseService.formatThaiDate(l['startDate']);
+  final end = FirebaseService.formatThaiDate(l['endDate']);
+  return start == end ? start : '$start – $end';
 }
 
 class LeaveActions {
@@ -70,6 +86,23 @@ class LeaveActions {
   /// ไม่อนุมัติ — ส่งกลับเป็น "ยังไม่ส่ง"
   static Future<void> returnToApplicant(String requestId) =>
       _service.updateLeaveRequest(requestId, {'status': LeaveStatus.returnTo});
+
+  /// เจ้าของแก้ใบที่ไม่อนุมัติแล้วส่งใหม่ (กลับเป็น "รอพิจารณา")
+  ///
+  /// คืน false = บันทึกข้อมูลแล้วแต่สถานะยังไม่เปลี่ยน เพราะฐานข้อมูลยังไม่ได้รัน
+  /// supabase/leave_resubmit.sql (trigger เดิมห้ามผู้ลาเปลี่ยนสถานะทุกกรณี)
+  static Future<bool> resubmit(
+      String requestId, Map<String, dynamic> data) async {
+    try {
+      await _service
+          .updateLeaveRequest(requestId, {...data, 'status': LeaveStatus.pending});
+      return true;
+    } catch (e) {
+      if (!'$e'.contains('เปลี่ยนสถานะใบลาได้เฉพาะ')) rethrow;
+      await _service.updateLeaveRequest(requestId, data);
+      return false;
+    }
+  }
 
   /// ลบถาวร (ลบไฟล์ใบรับรองแพทย์ที่แนบด้วย)
   static Future<void> delete(Map<String, dynamic> leave) async {

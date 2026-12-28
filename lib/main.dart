@@ -5,7 +5,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'firebase_options.dart';
-import 'screens/login_screen.dart';
+import 'screens/mobile_v2/mobile_login_gate.dart';
 import 'screens/responsive_layout.dart';
 import 'theme/app_theme.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -54,7 +54,7 @@ class MyApp extends StatefulWidget {
 }
 
 class _MyAppState extends State<MyApp> {
-  Widget _homeWidget = const LoginScreen();
+  Widget _homeWidget = const LoginGate();
 
   /// งาน initialize ของ Supabase — เก็บไว้เพื่อให้ตอนเช็ก session รอได้ถูกจังหวะ
   Future<void>? _supabaseReady;

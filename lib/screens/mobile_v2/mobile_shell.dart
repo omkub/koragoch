@@ -1,27 +1,29 @@
-/// หน้าจอมือถือ (จอแคบกว่า 1100px — ดู ResponsiveLayout)
-/// แบบใหม่ — ปรับแต่งประสบการณ์ใช้งานให้เป็น Mobile Application อย่างแท้จริง:
-///   - แถบล่าง 4 ปุ่ม: หน้าหลัก · ส่งใบลา · ประวัติ · บัญชี
-///   - Badge แสดงตัวเลขอัปเดตแจ้งเตือนและรายการค้างดำเนินการ
-///   - แอนิเมชันเปลี่ยนหน้าแบบลื่นไหล
-///   - Haptic feedback เวลาแตะปุ่มเพื่อประสบการณ์แบบ Native App
+/// หน้าจอมือถือแบบใหม่ (จอแคบกว่า 1100px — ดู ResponsiveLayout)
+///
+/// - แถบหัว: โลโก้ + ชื่อโรงเรียน + บทบาท + กระดิ่ง
+/// - เมนูล่าง 4 ปุ่มตามบทบาท (ดู mobile_nav.dart)
+/// - ครอบด้วยชุดสีเขียวของแบบใหม่
 library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import '../../services/firebase_service.dart';
 import '../../services/push_service.dart';
-import '../../widgets/notification_bell.dart';
+import '../../utils/school_info.dart';
+import '../../widgets/school_logo.dart';
+import 'leave_actions.dart';
 import 'menu_access.dart';
+import 'mobile_bell.dart';
+import 'mobile_calendar.dart';
 import 'mobile_home_screen.dart';
 import 'mobile_leave_form.dart';
 import 'mobile_leave_history.dart';
-import 'mobile_pages.dart';
+import 'mobile_more_screen.dart';
+import 'mobile_nav.dart';
 import 'mobile_profile.dart';
-import '../../theme/app_tokens.dart';
-
-enum _Tab { home, leave, history, account }
+import 'mobile_report_screen.dart';
+import 'theme/m_tokens.dart';
 
 class MobileShell extends StatefulWidget {
   const MobileShell({super.key});
@@ -32,7 +34,13 @@ class MobileShell extends StatefulWidget {
 
 class _MobileShellState extends State<MobileShell> {
   MenuAccess? _access;
-  _Tab _tab = _Tab.home;
+  MobileTab _tab = MobileTab.leave;
+
+  /// แอดมินสลับมาดูมุมมองครู (ใบลาของตัวเอง)
+  bool _personalView = false;
+
+  /// หน้าที่เคยเปิดแล้ว — สร้างเมื่อเปิดครั้งแรก แล้วเก็บไว้ไม่โหลดซ้ำ
+  final Set<MobileTab> _opened = {};
 
   /// ใบลาที่กำลังแก้ (เปิดจากประวัติ) — null = ใบใหม่
   Map<String, dynamic>? _editData;
@@ -40,7 +48,13 @@ class _MobileShellState extends State<MobileShell> {
   /// เพิ่มเมื่อส่งใบลาเสร็จ ให้หน้าประวัติโหลดใหม่
   int _historyVersion = 0;
 
-  /// จำนวนงานรอพิจารณาสำหรับ Badge บนแท็บประวัติ
+  /// เพิ่มเมื่อใบลาเปลี่ยนจากหน้าอื่น ให้หน้าสรุปผลโหลดใหม่
+  int _summaryVersion = 0;
+
+  /// เพิ่มเมื่ออนุมัติจากหน้าสรุปผล ให้รายงานโหลดใหม่
+  int _reportVersion = 0;
+
+  /// จำนวนใบลารอพิจารณา (ตัวเลขบนปุ่มอนุมัติของแอดมิน)
   int _pendingCount = 0;
   VoidCallback? _stopLive;
 
@@ -49,7 +63,10 @@ class _MobileShellState extends State<MobileShell> {
     super.initState();
     MenuAccess.load().then((a) {
       if (!mounted) return;
-      setState(() => _access = a);
+      setState(() {
+        _access = a;
+        _tab = mobileNavTabs(a).first;
+      });
       PushService.instance.offerOnce(context, isAdmin: a.isAdmin);
       _listenPendingCount(a);
     });
@@ -62,7 +79,7 @@ class _MobileShellState extends State<MobileShell> {
   }
 
   void _listenPendingCount(MenuAccess access) {
-    if (!access.isAdmin && !access.seesSchoolOverview) return;
+    if (!access.isAdmin) return;
     final service = FirebaseService();
     _fetchPending(service);
     _stopLive = service.onLeavesChanged(() => _fetchPending(service));
@@ -72,196 +89,253 @@ class _MobileShellState extends State<MobileShell> {
     try {
       final leaves = await service.getLeaveRequestsFromSupabase();
       if (!mounted) return;
-      final pending = leaves.where((l) {
-        final s = (l['status'] ?? '').toString();
-        return s.contains('รอ') || s.contains('พิจารณา');
-      }).length;
-      setState(() => _pendingCount = pending);
+      setState(() => _pendingCount = leaves
+          .where((l) =>
+              LeaveStatus.group(LeaveStatus.of(l)) == LeaveStatusGroup.pending)
+          .length);
     } catch (_) {}
   }
 
-  List<_Tab> get _tabs => [
-        _Tab.home,
-        if (_access!.can(2)) _Tab.leave,
-        if (_access!.can(3)) _Tab.history,
-        _Tab.account,
-      ];
-
-  void _go(_Tab tab) {
-    if (_tab != tab) {
-      HapticFeedback.lightImpact();
-      setState(() => _tab = tab);
-    }
+  void _refreshPending() {
+    if (_access?.isAdmin ?? false) _fetchPending(FirebaseService());
   }
 
-  String _title(_Tab tab) => switch (tab) {
-        _Tab.home => 'หน้าหลัก',
-        _Tab.leave => _editData == null ? 'ส่งใบลา' : 'แก้ไขใบลา',
-        _Tab.history => 'ประวัติและรายการลา',
-        _Tab.account => 'โปรไฟล์และตั้งค่า',
+  /// ใบลาเปลี่ยนจากหน้าประวัติ / อนุมัติ
+  void _leavesChanged() {
+    if (!mounted) return;
+    setState(() => _summaryVersion++);
+    _refreshPending();
+  }
+
+  void _go(MobileTab tab) {
+    if (_tab == tab) return;
+    HapticFeedback.lightImpact();
+    setState(() {
+      // กด "ส่งใบลา" จากหน้าอื่น = ยื่นใบใหม่เสมอ ไม่ค้างใบที่เคยกดแก้ไข
+      if (tab == MobileTab.leave) _editData = null;
+      _tab = tab;
+    });
+  }
+
+  /// หน้าใบลาที่บทบาทนี้ใช้ (แอดมิน = หน้าอนุมัติ)
+  MobileTab get _leavesTab => _access!.isAdmin && !_personalView
+      ? MobileTab.approve
+      : MobileTab.history;
+
+  void _switchView() {
+    HapticFeedback.lightImpact();
+    setState(() {
+      _personalView = !_personalView;
+      _tab = mobileNavTabs(_access!, personalView: _personalView).first;
+    });
+  }
+
+  /// หัวข้อหน้า — null = หน้านั้นมีหัวของตัวเอง
+  String? _title(MobileTab tab) => switch (tab) {
+        MobileTab.summary => null,
+        MobileTab.leave => _editData == null ? 'ยื่นใบลา' : 'แก้ไขใบลา',
+        MobileTab.history => 'ประวัติการลา',
+        MobileTab.approve => 'อนุมัติใบลา',
+        MobileTab.report => 'รายงานสรุปการลา',
+        MobileTab.calendar => 'ปฏิทินการลา',
+        MobileTab.more => 'เมนูเพิ่มเติม',
+        MobileTab.manage => 'จัดการระบบ',
+        MobileTab.account => 'บัญชีของฉัน',
       };
 
-  Widget _page(_Tab tab) {
+  Widget _page(MobileTab tab, List<MobileTab> nav) {
+    final access = _access!;
+    void edit(Map<String, dynamic> data) => setState(() {
+          _editData = data;
+          _tab = MobileTab.leave;
+        });
+
     switch (tab) {
-      case _Tab.home:
+      case MobileTab.summary:
         return MobileHomeScreen(
-          access: _access!,
-          onGoTab: (i) => _go(_Tab.values[i]),
+          access: access,
+          onGoTab: _go,
+          onEdit: edit,
+          version: _summaryVersion,
+          onChanged: () {
+            setState(() {
+              _historyVersion++;
+              _reportVersion++;
+            });
+            _refreshPending();
+          },
         );
-      case _Tab.leave:
+      case MobileTab.leave:
         return MobileLeaveFormV2(
           key: ValueKey('leave_${_editData?['requestId'] ?? 'new'}'),
           initialData: _editData,
-          onComplete: () => setState(() {
+          onSaved: () {
+            setState(() {
+              _historyVersion++;
+              _summaryVersion++;
+            });
+            _refreshPending();
+          },
+          onOpenLeaves: () => setState(() {
             _editData = null;
-            _historyVersion++;
-            _tab = _Tab.history;
+            _tab = _leavesTab;
           }),
         );
-      case _Tab.history:
+      case MobileTab.history:
         return MobileLeaveHistory(
           key: ValueKey('history_$_historyVersion'),
-          access: _access!,
-          onEdit: (data) => setState(() {
-            _editData = data;
-            _tab = _Tab.leave;
-          }),
+          access: access,
+          onEdit: edit,
+          onChanged: _leavesChanged,
         );
-      case _Tab.account:
+      case MobileTab.approve:
+        return MobileLeaveHistory(
+          key: ValueKey('approve_$_historyVersion'),
+          access: access,
+          onEdit: edit,
+          onChanged: _leavesChanged,
+          startAll: true,
+          startFilter: LeaveStatusGroup.pending,
+        );
+      case MobileTab.report:
+        return MobileReportScreen(
+            currentUser: access.currentUser, version: _summaryVersion + _reportVersion);
+      case MobileTab.calendar:
+        return MobileCalendarV2(access: access);
+      case MobileTab.more:
+      case MobileTab.manage:
+        return MobileMoreScreen(
+          access: access,
+          navTabs: nav,
+          personalView: _personalView,
+          onGoTab: _go,
+          onSwitchView: _switchView,
+        );
+      case MobileTab.account:
         return const MobileProfileV2();
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    return Theme(data: buildMobileTheme(), child: _buildShell());
+  }
+
+  Widget _buildShell() {
     final access = _access;
     if (access == null) {
-      return const Scaffold(
-        backgroundColor: mobileBg,
-        body: Center(
-          child: CircularProgressIndicator(color: mobileAccent),
-        ),
-      );
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
-    final tabs = _tabs;
-    final current = tabs.contains(_tab) ? _tab : _Tab.home;
+    final nav = mobileNavTabs(access, personalView: _personalView);
+    final home = nav.first;
+    _opened.add(_tab);
+    final title = _title(_tab);
 
     return PopScope(
-      canPop: current == _Tab.home,
+      canPop: _tab == home,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _go(_Tab.home);
+        if (!didPop) _go(home);
       },
       child: Scaffold(
-        backgroundColor: mobileBg,
-        appBar: mobileAppBar(
-          _title(current),
-          showLogo: true,
-          actions: [
-            NotificationBell(onOpenLeaves: () => _go(_Tab.history)),
-          ],
-        ),
-        body: IndexedStack(
-          index: tabs.indexOf(current),
-          children: [for (final t in tabs) _page(t)],
-        ),
-        bottomNavigationBar: Container(
-          decoration: const BoxDecoration(
-            color: AppColors.card,
-            border: Border(top: BorderSide(color: AppColors.line)),
-          ),
-          child: SafeArea(
-            top: false,
-            child: SizedBox(
-              height: 66,
-              child: Row(
-                children: [
-                  for (final t in tabs)
-                    Expanded(
-                      child: _buildNavItem(
-                        tab: t,
-                        isSelected: current == t,
-                        onTap: () => _go(t),
-                        badgeCount: t == _Tab.history && _pendingCount > 0 ? _pendingCount : 0,
-                      ),
-                    ),
-                ],
+        body: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              _header(access),
+              if (title != null) _titleRow(title, nav),
+              Expanded(
+                child: IndexedStack(
+                  index: _tab.index,
+                  children: [
+                    for (final t in MobileTab.values)
+                      _opened.contains(t)
+                          ? _page(t, nav)
+                          : const SizedBox.shrink(),
+                  ],
+                ),
               ),
-            ),
+            ],
           ),
+        ),
+        bottomNavigationBar: MobileNavBar(
+          tabs: nav,
+          current: _tab,
+          onTap: _go,
+          badges: {MobileTab.approve: _pendingCount},
         ),
       ),
     );
   }
 
-  Widget _buildNavItem({
-    required _Tab tab,
-    required bool isSelected,
-    required VoidCallback onTap,
-    int badgeCount = 0,
-  }) {
-    final (icon, activeIcon, label) = switch (tab) {
-      _Tab.home => (Icons.home_outlined, Icons.home_rounded, 'หน้าหลัก'),
-      _Tab.leave => (Icons.add_circle_outline_rounded, Icons.add_circle_rounded, 'ส่งใบลา'),
-      _Tab.history => (Icons.history_rounded, Icons.manage_history_rounded, 'ประวัติ'),
-      _Tab.account => (Icons.person_outline_rounded, Icons.person_rounded, 'บัญชี'),
-    };
-
-    return InkWell(
-      onTap: onTap,
-      splashColor: Colors.transparent,
-      highlightColor: Colors.transparent,
-      child: SizedBox(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Stack(
-              clipBehavior: Clip.none,
+  Widget _header(MenuAccess access) {
+    final managing = access.isAdmin && !_personalView;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      decoration: const BoxDecoration(
+        color: MColors.card,
+        border: Border(bottom: BorderSide(color: MColors.line)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            padding: const EdgeInsets.all(4),
+            decoration: const BoxDecoration(
+                color: MColors.accentSoft, shape: BoxShape.circle),
+            child: SchoolLogo(dataUrl: SchoolInfo.logo, size: 28),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                  child: Icon(
-                    isSelected ? activeIcon : icon,
-                    size: 22,
-                    color: isSelected ? AppColors.accent : AppColors.textMuted,
-                  ),
+                Text(SchoolInfo.fullName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: MText.title),
+                Text(
+                  managing
+                      ? 'ผู้ดูแลระบบและผู้อนุมัติ'
+                      : access.isAdmin
+                          ? 'มุมมองครูและบุคลากร'
+                          : access.userRole,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: managing
+                      ? MText.style(12,
+                          weight: FontWeight.w500, color: MColors.accent)
+                      : MText.meta,
                 ),
-                if (badgeCount > 0)
-                  Positioned(
-                    top: -2,
-                    right: 4,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                      decoration: BoxDecoration(
-                        color: AppColors.negative,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: Colors.white, width: 1.5),
-                      ),
-                      constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
-                      child: Text(
-                        badgeCount > 99 ? '99+' : '$badgeCount',
-                        textAlign: TextAlign.center,
-                        style: GoogleFonts.sarabun(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
-                          height: 1,
-                        ),
-                      ),
-                    ),
-                  ),
               ],
             ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: GoogleFonts.sarabun(
-                fontSize: 11,
-                fontWeight: isSelected ? FontWeight.w500 : FontWeight.w400,
-                color: isSelected ? AppColors.accent : AppColors.textMuted,
-              ),
+          ),
+          const SizedBox(width: 8),
+          MobileBell(onOpenLeaves: () => _go(_leavesTab)),
+        ],
+      ),
+    );
+  }
+
+  Widget _titleRow(String title, List<MobileTab> nav) {
+    final onNav = nav.contains(_tab);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(onNav ? 16 : 4, 12, 16, 8),
+      child: Row(
+        children: [
+          if (!onNav)
+            IconButton(
+              tooltip: 'กลับ',
+              onPressed: () => _go(nav.last),
+              icon: const Icon(Icons.arrow_back_rounded),
             ),
-          ],
-        ),
+          Expanded(
+            child: Text(title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: MText.headline),
+          ),
+        ],
       ),
     );
   }

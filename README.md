@@ -213,6 +213,7 @@ gh pr create --base main
 | 24 | `password_reset_requests.sql` | ลืมรหัสผ่าน → เจ้าหน้าที่อนุมัติ → รหัส = เลขท้าย 6 หลักของเลขบัตร: ตาราง `PasswordResetRequests` (อ่านได้เฉพาะแอดมินโรงเรียน / super admin), `PasswordResetRequestAttempts` (กันกดรัว), `pending_password_resets()` · ใช้ค่า `forgotPasswordStatus = 'cid_reset'` ในคอลัมน์เดิม |
 | 25 | `password_reset_realtime.sql` | เปิด Realtime ให้ `PasswordResetRequests` — แจ้งลืมรหัสแล้วหน้าแอดมิน (web / app) เด้งขึ้นเองไม่ต้องรีเฟรช |
 | 26 | `security_fix_anon_functions.sql` | ปิดช่องโหว่: คนที่ไม่ได้ล็อกอินเรียกฟังก์ชันตำแหน่งบริหาร / ตั้งค่าสิทธิ์ / สร้างฝ่ายได้ · ท้ายไฟล์มีตารางตรวจผล |
+| 27 | `leave_resubmit.sql` | ใบลาที่ไม่อนุมัติ ผู้ลาแก้ไขแล้วส่งใหม่ได้ (app มือถือแบบใหม่): `guard_leave_approval` ยอมให้ "ยังไม่ส่ง" → "รอพิจารณา" อย่างเดียว + แจ้งกระดิ่งแอดมิน · ⚠️ ถ้ารัน `admin_role_by_id.sql` ซ้ำ ต้องรันไฟล์นี้ตาม |
 
 ตั้งแต่ไฟล์ 10 เป็นต้นไป ไฟล์ SQL ใหม่ทุกไฟล์จบด้วย `insert into "SchemaMigrations"(name) values ('<ไฟล์>.sql') on conflict do nothing;` · ดูว่ารันอะไรไปแล้ว: `select * from "SchemaMigrations" order by applied_at;`
 

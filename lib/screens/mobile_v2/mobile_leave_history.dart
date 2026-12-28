@@ -1,32 +1,39 @@
-/// ประวัติการลาบนมือถือ (mobile_v2) — สไตล์ Native Mobile Application
+/// ประวัติการลาของแบบใหม่ (mobile_v2) และหน้าอนุมัติของแอดมิน
 ///
-/// ปรับปรุงประสบการณ์แบบแอปพลิเคชันมือถือแท้:
-///   - สลับขอบเขต "ใบลาของฉัน" vs "ทั้งโรงเรียน" ด้วย Segmented Pill Slider
-///   - BottomSheet กรองรอบปีงบประมาณและตัวกรองสถานะแบบ Native Mobile Sheet
-///   - ป้ายสถานะแยกสีพร้อมจำนวนกำกับ
-///   - การ์ดใบลาแสดงข้อมูลครบถ้วน แตะเพื่อดูรายละเอียด / อนุมัติทันใจ
+/// ค้นหา + รอบปีงบ → ชิปสถานะพร้อมจำนวน → การ์ดใบลา แตะเพื่อดูรายละเอียด
 library;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import '../../services/firebase_service.dart';
 import 'leave_actions.dart';
 import 'menu_access.dart';
 import 'mobile_leave_detail.dart';
-import 'mobile_pages.dart';
-import '../../theme/app_tokens.dart';
+import 'theme/m_tokens.dart';
+import 'widgets/m_round_picker.dart';
 
 class MobileLeaveHistory extends StatefulWidget {
   final MenuAccess access;
   final ValueChanged<Map<String, dynamic>> onEdit;
 
+  /// เริ่มที่ใบลาทั้งโรงเรียน (ใช้กับแท็บอนุมัติของแอดมิน)
+  final bool startAll;
+
+  /// ตัวกรองสถานะตอนเปิดหน้า (null = ทั้งหมด)
+  final LeaveStatusGroup? startFilter;
+
+  /// ใบลาถูกอนุมัติ / แก้ / ลบ จากหน้ารายละเอียด
+  final VoidCallback? onChanged;
+
   const MobileLeaveHistory({
     super.key,
     required this.access,
     required this.onEdit,
+    this.startAll = false,
+    this.startFilter,
+    this.onChanged,
   });
 
   @override
@@ -38,8 +45,8 @@ class _MobileLeaveHistoryState extends State<MobileLeaveHistory> {
 
   bool _canViewAll = false;
   bool _showAll = false;
-  LeaveStatusGroup? _filter;
-  String _search = '';
+  late LeaveStatusGroup? _filter = widget.startFilter;
+  final _searchCtrl = TextEditingController();
 
   List<Map<String, dynamic>> _rounds = [];
   Map<String, dynamic>? _round;
@@ -62,6 +69,7 @@ class _MobileLeaveHistoryState extends State<MobileLeaveHistory> {
   @override
   void dispose() {
     _stopLive?.call();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
@@ -77,7 +85,7 @@ class _MobileLeaveHistoryState extends State<MobileLeaveHistory> {
     final active = results[2] as Map<String, dynamic>?;
     setState(() {
       _canViewAll = results[0] as bool;
-      _showAll = _canViewAll && widget.access.isAdmin;
+      _showAll = _canViewAll && widget.startAll;
       _rounds = rounds;
       _round = active == null
           ? (rounds.isNotEmpty ? rounds.first : null)
@@ -86,6 +94,8 @@ class _MobileLeaveHistoryState extends State<MobileLeaveHistory> {
               orElse: () => rounds.isNotEmpty ? rounds.first : {},
             );
       if (_round?.isEmpty ?? false) _round = null;
+      // หน้าอนุมัติเริ่มที่ทุกรอบ ไม่ให้ใบค้างของรอบอื่นหลุดสายตา
+      if (_showAll && widget.startAll) _round = null;
       _users = (results[3] as List).cast<Map<String, dynamic>>();
     });
     await _load();
@@ -117,22 +127,24 @@ class _MobileLeaveHistoryState extends State<MobileLeaveHistory> {
     }
   }
 
+  bool _inRound(Map<String, dynamic> l) {
+    final round = _round;
+    return round == null ||
+        FirebaseService.isDateInRange(
+            (l['startDate'] ?? '').toString(),
+            (round['startDate'] ?? '').toString(),
+            (round['endDate'] ?? '').toString());
+  }
+
   List<Map<String, dynamic>> get _visible {
-    final q = _search.trim().toLowerCase();
+    final q = _searchCtrl.text.trim().toLowerCase();
     return _leaves.where((l) {
-      final round = _round;
-      if (round != null &&
-          !FirebaseService.isDateInRange(
-              (l['startDate'] ?? '').toString(),
-              (round['startDate'] ?? '').toString(),
-              (round['endDate'] ?? '').toString())) {
-        return false;
-      }
+      if (!_inRound(l)) return false;
       if (_filter != null && LeaveStatus.group(LeaveStatus.of(l)) != _filter) {
         return false;
       }
       if (q.isEmpty) return true;
-      return '${l['fullName']} ${l['leaveType']} ${l['reason']}'
+      return '${_showAll ? l['fullName'] : ''} ${l['leaveType']} ${l['reason']}'
           .toLowerCase()
           .contains(q);
     }).toList();
@@ -149,463 +161,219 @@ class _MobileLeaveHistoryState extends State<MobileLeaveHistory> {
         onEdit: widget.onEdit,
       ),
     ));
-    if (changed == true) await _load();
+    if (changed != true) return;
+    await _load();
+    widget.onChanged?.call();
   }
 
-  void _showFilterBottomSheet() {
-    HapticFeedback.lightImpact();
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) {
-        return StatefulBuilder(builder: (ctx, setModalState) {
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: Colors.grey.shade300,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'เลือกรอบปีงบประมาณ',
-                      style: GoogleFonts.sarabun(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: mobileInk,
-                      ),
-                    ),
-                    if (_round != null)
-                      TextButton(
-                        onPressed: () {
-                          HapticFeedback.selectionClick();
-                          setState(() => _round = null);
-                          Navigator.pop(ctx);
-                        },
-                        child: Text(
-                          'ดูทั้งหมด',
-                          style: GoogleFonts.sarabun(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: mobileAccent,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 260),
-                  child: ListView.separated(
-                    shrinkWrap: true,
-                    itemCount: _rounds.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
-                    itemBuilder: (_, i) {
-                      final r = _rounds[i];
-                      final isSelected = _round?['id'] == r['id'];
-                      return ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(
-                          isSelected
-                              ? Icons.radio_button_checked_rounded
-                              : Icons.radio_button_off_rounded,
-                          color: isSelected ? mobileAccent : mobileMuted,
-                          size: 20,
-                        ),
-                        title: Text(
-                          (r['roundName'] ?? '').toString(),
-                          style: GoogleFonts.sarabun(
-                            fontSize: 14,
-                            fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                            color: isSelected ? mobileAccent : mobileInk,
-                          ),
-                        ),
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          setState(() => _round = r);
-                          Navigator.pop(ctx);
-                        },
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          );
-        });
-      },
-    );
+  Future<void> _pickRound() async {
+    final picked = await pickRound(context,
+        rounds: _rounds, current: _round, allowAll: true);
+    if (picked != null && mounted) setState(() => _round = picked.round);
   }
+
+  void _setScope(bool all) {
+    if (_showAll == all) return;
+    HapticFeedback.selectionClick();
+    setState(() => _showAll = all);
+    _load();
+  }
+
+  bool get _filtered =>
+      _searchCtrl.text.trim().isNotEmpty || _filter != null || _round != null;
+
+  void _clearFilters() => setState(() {
+        _searchCtrl.clear();
+        _filter = null;
+        _round = null;
+      });
 
   @override
   Widget build(BuildContext context) {
     final visible = _visible;
-
-    int count(LeaveStatusGroup? g) {
-      final scoped = _leaves.where((l) {
-        final round = _round;
-        return round == null ||
-            FirebaseService.isDateInRange(
-                (l['startDate'] ?? '').toString(),
-                (round['startDate'] ?? '').toString(),
-                (round['endDate'] ?? '').toString());
-      });
-      if (g == null) return scoped.length;
-      return scoped.where((l) => LeaveStatus.group(LeaveStatus.of(l)) == g).length;
-    }
+    final inRound = _leaves.where(_inRound).toList();
+    int count(LeaveStatusGroup? g) => g == null
+        ? inRound.length
+        : inRound
+            .where((l) => LeaveStatus.group(LeaveStatus.of(l)) == g)
+            .length;
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // ── แถบควบคุมด้านบนแบบ Native Mobile Control Card ──
-        Container(
-          color: Colors.white,
+        if (_canViewAll)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: MColors.raised,
+                borderRadius: BorderRadius.circular(MRadius.control),
+              ),
+              child: Row(children: [
+                _scope('ใบลาของฉัน', false),
+                _scope('ทั้งโรงเรียน', true),
+              ]),
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+          child: TextField(
+            controller: _searchCtrl,
+            style: MText.body,
+            textInputAction: TextInputAction.search,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: _showAll
+                  ? 'ค้นหาชื่อ ประเภท หรือเหตุผล'
+                  : 'ค้นหาประเภท หรือเหตุผล',
+              prefixIcon: const Icon(Icons.search_rounded, size: 20),
+              suffixIcon: _searchCtrl.text.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'ล้างคำค้นหา',
+                      onPressed: () => setState(_searchCtrl.clear),
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                    ),
+            ),
+          ),
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
             children: [
-              // แถวที่ 1: สลับ "ของฉัน / ทั้งโรงเรียน" และ "ปีงบ"
-              Row(
-                children: [
-                  if (_canViewAll)
-                    Expanded(
-                      child: Container(
-                        padding: const EdgeInsets.all(3),
-                        decoration: BoxDecoration(
-                          color: AppColors.raised,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: _scopeSegmentButton(
-                                label: 'ใบลาของฉัน',
-                                isSelected: !_showAll,
-                                onTap: () {
-                                  if (_showAll) {
-                                    HapticFeedback.selectionClick();
-                                    setState(() => _showAll = false);
-                                    _load();
-                                  }
-                                },
-                              ),
-                            ),
-                            Expanded(
-                              child: _scopeSegmentButton(
-                                label: 'ทั้งโรงเรียน',
-                                isSelected: _showAll,
-                                onTap: () {
-                                  if (!_showAll) {
-                                    HapticFeedback.selectionClick();
-                                    setState(() => _showAll = true);
-                                    _load();
-                                  }
-                                },
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    )
-                  else
-                    Expanded(
-                      child: Text(
-                        'ประวัติการลาของฉัน',
-                        style: GoogleFonts.sarabun(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          color: mobileInk,
-                        ),
-                      ),
-                    ),
-                  const SizedBox(width: 8),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: _showFilterBottomSheet,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                      decoration: BoxDecoration(
-                        color: AppColors.page,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: mobileLine),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.calendar_month_rounded, size: 15, color: mobileAccent),
-                          const SizedBox(width: 5),
-                          Text(
-                            _round == null
-                                ? 'ทุกรอบปีงบ'
-                                : (_round!['roundName'] ?? '').toString().replaceFirst('รอบที่ ', ''),
-                            style: GoogleFonts.sarabun(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: mobileInk,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          const Icon(Icons.arrow_drop_down_rounded, size: 16, color: mobileMuted),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-
-              // แถวที่ 2: ช่องค้นหาข้อความ
-              SizedBox(
-                height: 38,
-                child: TextField(
-                  style: GoogleFonts.sarabun(fontSize: 13),
-                  decoration: InputDecoration(
-                    hintText: _showAll ? 'ค้นหาชื่อผู้ลา ประเภท หรือเหตุผล...' : 'ค้นหาประเภท หรือเหตุผล...',
-                    hintStyle: GoogleFonts.sarabun(fontSize: 12, color: mobileMuted),
-                    prefixIcon: const Icon(Icons.search_rounded, size: 18, color: mobileMuted),
-                    suffixIcon: _search.isNotEmpty
-                        ? GestureDetector(
-                            onTap: () => setState(() => _search = ''),
-                            child: const Icon(Icons.cancel_rounded, size: 16, color: mobileMuted),
-                          )
-                        : null,
-                    filled: true,
-                    fillColor: AppColors.page,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 0),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: mobileLine),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: mobileLine),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: mobileAccent),
-                    ),
-                  ),
-                  onChanged: (v) => setState(() => _search = v),
-                ),
-              ),
-              const SizedBox(height: 10),
-
-              // แถวที่ 3: แถบฟิลเตอร์ชิปสถานะ
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    _filterChip(
-                      label: 'ทั้งหมด',
-                      count: count(null),
-                      isSelected: _filter == null,
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        setState(() => _filter = null);
-                      },
-                    ),
-                    const SizedBox(width: 6),
-                    _filterChip(
-                      label: 'รอพิจารณา',
-                      count: count(LeaveStatusGroup.pending),
-                      isSelected: _filter == LeaveStatusGroup.pending,
-                      color: AppColors.pending,
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        setState(() => _filter = LeaveStatusGroup.pending);
-                      },
-                    ),
-                    const SizedBox(width: 6),
-                    _filterChip(
-                      label: 'ส่งใบแล้ว',
-                      count: count(LeaveStatusGroup.approved),
-                      isSelected: _filter == LeaveStatusGroup.approved,
-                      color: AppColors.positive,
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        setState(() => _filter = LeaveStatusGroup.approved);
-                      },
-                    ),
-                    const SizedBox(width: 6),
-                    _filterChip(
-                      label: 'ยังไม่ส่ง',
-                      count: count(LeaveStatusGroup.returned),
-                      isSelected: _filter == LeaveStatusGroup.returned,
-                      color: AppColors.negative,
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        setState(() => _filter = LeaveStatusGroup.returned);
-                      },
-                    ),
-                  ],
-                ),
-              ),
+              _chip('ทั้งหมด', count(null), null),
+              _chip('รอพิจารณา', count(LeaveStatusGroup.pending),
+                  LeaveStatusGroup.pending),
+              _chip('อนุมัติแล้ว', count(LeaveStatusGroup.approved),
+                  LeaveStatusGroup.approved),
+              _chip('ไม่อนุมัติ', count(LeaveStatusGroup.returned),
+                  LeaveStatusGroup.returned),
             ],
           ),
         ),
-        const Divider(height: 1, color: mobileLine),
-
-        // ── รายการการ์ดใบลา ──
-        Expanded(
-          child: _loading
-              ? const Center(child: CircularProgressIndicator(color: mobileAccent))
-              : _error != null
-                  ? Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.error_outline_rounded, size: 36, color: AppColors.negative),
-                          const SizedBox(height: 8),
-                          Text('โหลดไม่สำเร็จ: $_error', style: GoogleFonts.sarabun(fontSize: 13)),
-                          const SizedBox(height: 8),
-                          ElevatedButton(onPressed: _load, child: const Text('ลองใหม่')),
-                        ],
-                      ),
-                    )
-                  : visible.isEmpty
-                      ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(32),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Container(
-                                  width: 64,
-                                  height: 64,
-                                  decoration: BoxDecoration(
-                                    color: AppColors.raised,
-                                    borderRadius: BorderRadius.circular(20),
-                                  ),
-                                  child: const Icon(Icons.description_outlined, size: 30, color: mobileMuted),
-                                ),
-                                const SizedBox(height: 14),
-                                Text(
-                                  'ไม่พบรายการใบลา',
-                                  style: GoogleFonts.sarabun(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                    color: mobileInk,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  'ไม่มีข้อมูลตามตัวกรองที่เลือกในขณะนี้',
-                                  style: GoogleFonts.sarabun(fontSize: 12, color: mobileMuted),
-                                ),
-                              ],
-                            ),
-                          ),
-                        )
-                      : RefreshIndicator(
-                          onRefresh: () => _load(quiet: false),
-                          color: mobileAccent,
-                          child: ListView.separated(
-                            padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
-                            itemCount: visible.length,
-                            separatorBuilder: (_, __) => const SizedBox(height: 10),
-                            itemBuilder: (_, i) => _buildLeaveCard(visible[i]),
-                          ),
-                        ),
-        ),
+        Expanded(child: _list(visible)),
       ],
     );
   }
 
-  Widget _scopeSegmentButton({
-    required String label,
-    required bool isSelected,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(vertical: 6.5),
-        decoration: BoxDecoration(
-          color: isSelected ? Colors.white : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
-          boxShadow: isSelected
-              ? [
-                  BoxShadow(
-                    color: AppColors.text.withValues(alpha: 0.05),
-                    blurRadius: 4,
-                    offset: const Offset(0, 1),
-                  )
-                ]
-              : null,
+  Widget _list(List<Map<String, dynamic>> visible) {
+    if (_loading && _leaves.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_error != null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('โหลดใบลาไม่สำเร็จ', style: MText.title),
+            const SizedBox(height: 4),
+            Text('ตรวจอินเทอร์เน็ตแล้วลองใหม่', style: MText.secondary),
+            const SizedBox(height: 12),
+            OutlinedButton(onPressed: _load, child: const Text('ลองใหม่')),
+          ],
         ),
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          style: GoogleFonts.sarabun(
-            fontSize: 12,
-            fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-            color: isSelected ? mobileAccent : mobileMuted,
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: () => _load(quiet: true),
+      child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+        // แถวแรก = รอบปีงบ แถวถัดไป = ใบลา (หรือข้อความว่าง)
+        itemCount: visible.isEmpty ? 2 : visible.length + 1,
+        separatorBuilder: (_, __) => const SizedBox(height: 8),
+        itemBuilder: (_, i) {
+          if (i == 0) return _roundRow(visible.length);
+          return visible.isEmpty ? _empty() : _buildLeaveCard(visible[i - 1]);
+        },
+      ),
+    );
+  }
+
+  Widget _roundRow(int n) => Row(
+        children: [
+          Expanded(child: Text('$n ใบ', style: MText.secondary)),
+          TextButton.icon(
+            onPressed: _pickRound,
+            iconAlignment: IconAlignment.end,
+            icon: const Icon(Icons.expand_more_rounded, size: 18),
+            label: Text(roundName(_round)),
+          ),
+        ],
+      );
+
+  Widget _empty() => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 40),
+        child: Column(
+          children: [
+            Text(_leaves.isEmpty ? 'ยังไม่มีใบลา' : 'ไม่มีใบลาตามที่เลือก',
+                style: MText.title),
+            if (_leaves.isNotEmpty && _filtered) ...[
+              const SizedBox(height: 8),
+              OutlinedButton(
+                  onPressed: _clearFilters,
+                  child: const Text('ดูใบลาทั้งหมด')),
+            ],
+          ],
+        ),
+      );
+
+  Widget _scope(String label, bool all) {
+    final on = _showAll == all;
+    return Expanded(
+      child: Semantics(
+        button: true,
+        selected: on,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _setScope(all),
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: on ? MColors.card : Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+              border:
+                  Border.all(color: on ? MColors.line : Colors.transparent),
+            ),
+            child: Text(label,
+                style: MText.label.copyWith(
+                    color: on ? MColors.accent : MColors.textSecondary)),
           ),
         ),
       ),
     );
   }
 
-  Widget _filterChip({
-    required String label,
-    required int count,
-    required bool isSelected,
-    required VoidCallback onTap,
-    Color color = mobileAccent,
-  }) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(20),
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: isSelected ? color.withValues(alpha: 0.12) : AppColors.page,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: isSelected ? color : mobileLine),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              label,
-              style: GoogleFonts.sarabun(
-                fontSize: 12,
-                fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                color: isSelected ? color : mobileMuted,
-              ),
+  Widget _chip(String label, int count, LeaveStatusGroup? group) {
+    final on = _filter == group;
+    final color = on ? Colors.white : MColors.textSecondary;
+    final shape =
+        StadiumBorder(side: BorderSide(color: on ? MColors.accent : MColors.line));
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Semantics(
+        button: true,
+        selected: on,
+        child: Material(
+          color: on ? MColors.accent : MColors.card,
+          shape: shape,
+          child: InkWell(
+            customBorder: shape,
+            onTap: () {
+              HapticFeedback.selectionClick();
+              setState(() => _filter = group);
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              child: Text('$label $count',
+                  style: MText.figure(13,
+                      weight: FontWeight.w500, color: color)),
             ),
-            const SizedBox(width: 4),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 0.5),
-              decoration: BoxDecoration(
-                color: isSelected ? color : Colors.grey.shade300,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                '$count',
-                style: GoogleFonts.sarabun(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: isSelected ? Colors.white : mobileInk,
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -619,21 +387,19 @@ class _MobileLeaveHistoryState extends State<MobileLeaveHistory> {
     final days =
         FirebaseService.formatLeaveDayCount(l['totalDays'] ?? l['days'] ?? 1);
     final reason = (l['reason'] ?? '').toString().trim();
-    final range = l['startDate'] == l['endDate']
-        ? FirebaseService.formatThaiDate(l['startDate'])
-        : '${FirebaseService.formatThaiDate(l['startDate'])} – ${FirebaseService.formatThaiDate(l['endDate'])}';
+    final range = leaveRangeText(l);
 
     return Material(
-      color: AppColors.card,
-      borderRadius: BorderRadius.circular(AppRadius.card),
+      color: MColors.card,
+      borderRadius: BorderRadius.circular(MRadius.card),
       child: InkWell(
-        borderRadius: BorderRadius.circular(AppRadius.card),
+        borderRadius: BorderRadius.circular(MRadius.card),
         onTap: () => _openDetail(l),
         child: Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(AppRadius.card),
-            border: Border.all(color: AppColors.line),
+            borderRadius: BorderRadius.circular(MRadius.card),
+            border: Border.all(color: MColors.line),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -649,24 +415,24 @@ class _MobileLeaveHistoryState extends State<MobileLeaveHistory> {
                           TextSpan(children: [
                             TextSpan(
                                 text: type,
-                                style: AppText.label.copyWith(fontSize: 14)),
+                                style: MText.label.copyWith(fontSize: 14)),
                             TextSpan(
                                 text: '  $days วัน',
-                                style: AppText.figure(13,
-                                    color: AppColors.textSecondary,
+                                style: MText.figure(13,
+                                    color: MColors.textSecondary,
                                     weight: FontWeight.w400)),
                           ]),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
                         const SizedBox(height: 4),
-                        Text(range, style: AppText.secondary),
+                        Text(range, style: MText.secondary),
                         if (_showAll && name.isNotEmpty) ...[
                           const SizedBox(height: 2),
                           Text(name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: AppText.meta),
+                              style: MText.meta),
                         ],
                       ],
                     ),
@@ -680,7 +446,7 @@ class _MobileLeaveHistoryState extends State<MobileLeaveHistory> {
                 Text(reason,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppText.meta),
+                    style: MText.meta),
               ],
             ],
           ),
