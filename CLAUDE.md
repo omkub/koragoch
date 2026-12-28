@@ -18,6 +18,7 @@
 | &nbsp;&nbsp;&nbsp;• แบบเดิม | `MobileMainLayout` (โรงเรียนเลือกได้ — `SchoolInfo.useOldMobileUi`) | `lib/screens/mobile/` |
 
 - ตัวเลือกหน้าจอ PC / มือถือ อยู่ที่ `lib/screens/responsive_layout.dart`
+- ⚠️ **app มือถือแบบเดิม ห้ามแก้** (เจ้าของสั่ง) งานมือถือทำเฉพาะ `lib/screens/mobile_v2/` · ไฟล์ที่ใช้ร่วมกัน (เช่น `login_screen.dart`, หน้าไปราชการ / บุคลากร / ผู้ใช้, widget และ service กลาง) แก้แล้วกระทบแบบเดิมและ PC ต้องถามเจ้าของก่อน
 - โฟลเดอร์ `web/` ที่ root เป็นไฟล์ประกอบของ Flutter (`index.html`, ไอคอน) **ไม่ใช่** "web"
 - `school-web/` (เว็บโรงเรียนแยกที่ `/school/`) **เลิกใช้แล้ว** — รวมเข้า `central/src/school/` ตั้งแต่ commit `20d67d8`
 - ถ้าสั่งงาน "app" โดยไม่ระบุ และงานกระทบหน้าจอ ให้ระบุให้ชัดว่าแก้ app PC, app มือถือ (แบบใหม่ / แบบเดิม) หรือทั้งหมด
@@ -56,6 +57,8 @@
 
 - ระบบใหม่ = web (`central/`) + app จอแคบ < 1100px · app PC ใช้ชื่อผู้ใช้ + รหัสผ่านเหมือนเดิม
 - หน้าล็อกอินเริ่มแบบไหน = รูปแบบหน้าจอมือถือของโรงเรียน (ค่ารายสิทธิ์ก่อน) ที่จำไว้ในเครื่อง key `schoolMobileUiOld` (app: SharedPreferences, web: localStorage `flutter.schoolMobileUiOld` — ใช้ร่วมกัน) แบบใหม่ = เลขบัตร · แบบเดิม / เครื่องที่ยังไม่เคยล็อกอิน = ชื่อผู้ใช้ · ลิงก์สลับไม่จำ
+- app เลือกหน้าล็อกอินที่ `LoginGate` (`mobile_v2/mobile_login_gate.dart`): จอ < 1100px + เครื่องจำว่าเป็นแบบใหม่ (`schoolMobileUiOld = false`) = `MobileLoginScreen` สีเขียว · นอกนั้น (PC / แบบเดิม / เครื่องที่ยังไม่เคยล็อกอิน) = `LoginScreen` เดิม · เปิดหน้าล็อกอินของแบบใหม่ให้เรียก `LoginGate` ไม่เรียกหน้าใดหน้าหนึ่งตรงๆ
+- ⚠️ ขั้นตอนล็อกอินใน app มี 2 ชุดที่ต้องตรงกัน: `login_screen.dart` (เดิม) และ `mobile_v2/mobile_login_service.dart` (แบบใหม่) — แก้ด่านตรวจ / ค่าที่จำในเครื่องที่หนึ่งต้องแก้อีกที่ · เทสต์ `test/mobile_login_test.dart`
 - เลขบัตรเก็บใน `TeacherCitizenIds` แยกจาก `Teachers` (ห้ามย้ายเข้า `Teachers` — ทุกคนในโรงเรียนอ่านแถว `Teachers` ได้) · เขียนผ่าน `set_teacher_citizen_id()` · ตัวตรวจเลขมี 3 ที่ต้องตรงกัน: `is_valid_thai_citizen_id` (SQL), `citizenId.ts`, `citizen_id_service.dart`
 - Edge Function `citizen-login`: เลขบัตร + รหัสผ่าน หรือเลขบัตรอย่างเดียว (`citizen_only_login_allowed`: โรงเรียนเปิดสวิตช์ `SchoolCitizenLoginSettings` + **ไม่ใช่แอดมิน 22 / ผู้บริหาร 24 / super admin**) ไม่ผ่าน = `{ need_password: true }` · ประวัติ `CitizenLoginLog` · เข้าจากอุปกรณ์ใหม่แจ้งเจ้าของผ่าน `AppNotifications`
 - ⚠️ เลขบัตรอย่างเดียว = ใครรู้เลขบัตรเข้าแทนได้ (เจ้าของรับทราบ) — ห้ามผ่อนเงื่อนไขแอดมิน / ผู้บริหาร · สวิตช์ค่าเริ่มต้นปิด ตั้งที่ `/school/settings/general`
@@ -65,7 +68,7 @@
 
 - ไม่มีปุ่ม "รีเซ็ตรหัสผ่าน" ของแอดมินแล้ว · ผู้ใช้กด "ลืมรหัสผ่าน" (app ทุกจอ + web) กรอกชื่อผู้ใช้หรือเลขบัตร → คำขอใน `PasswordResetRequests`
 - เจ้าหน้าที่อนุมัติ (web หน้าบุคลากร `ForgotPasswordRequestsPanel.tsx` · app PC จัดการผู้ใช้ · app มือถือ `mobile_password_reset_screen.dart` — ขั้นตอนร่วม `lib/widgets/forgot_password_approval.dart`) ได้เฉพาะคนที่มีเลขบัตรใน `TeacherCitizenIds` แล้ว
-- อนุมัติ → รหัสใน Auth = 6 หลักท้ายเลขบัตร + `Teachers.forgotPasswordStatus = 'cid_reset'` → เข้าระบบครั้งแรกต้องเลือก "ใช้ต่อ" / "ตั้งรหัสเอง" (app `_promptCidResetChoice` ใน `login_screen.dart`, web `CidPasswordChoice.tsx`) แล้วล้างสถานะ
+- อนุมัติ → รหัสใน Auth = 6 หลักท้ายเลขบัตร + `Teachers.forgotPasswordStatus = 'cid_reset'` → เข้าระบบครั้งแรกต้องเลือก "ใช้ต่อ" / "ตั้งรหัสเอง" (app `_promptCidResetChoice` ใน `login_screen.dart` · แบบใหม่ `mobile_v2/widgets/m_login_sheets.dart`, web `CidPasswordChoice.tsx`) แล้วล้างสถานะ
 - Edge Function `password-reset` (request / approve / cancel / choose) · SQL `password_reset_requests.sql` · สถานะเดิม `waiting` / `reset_by_admin` + `clever-responder` เหลือไว้รองรับข้อมูลเก่าเท่านั้น
 
 ## SSO ระหว่าง app ↔ web (2 ทาง)
@@ -100,6 +103,8 @@ SQL อยู่ใน `supabase/school_web_*.sql` (รันซ้ำได้ 
 ## ดีไซน์
 
 ชุดสี / ตัวอักษรกลางของ app อยู่ที่ `lib/theme/app_tokens.dart` (สีหลักน้ำเงินกรมท่า `#1E3A8A`, Sarabun, สถานะเป็นตรายาง `StatusStamp`) — web ใช้ชุดเดียวกันใน `central/tailwind.config.js` (`brand`) ห้ามเพิ่มสี hex เองในหน้าจอ
+
+**ข้อยกเว้น: app มือถือแบบใหม่** (`lib/screens/mobile_v2/`) ใช้ชุดสีเขียวของตัวเองที่ `mobile_v2/theme/m_tokens.dart` (`MColors` สีหลัก `#005139`, `MText` หัวข้อ IBM Plex Sans Thai / เนื้อความ Noto Sans Thai, ป้ายสถานะ `MStatusPill`) หน้าใหม่ครอบด้วย `buildMobileTheme()` · ห้ามแก้ `app_tokens.dart` เพื่อปรับหน้าตาแบบใหม่ และห้ามใช้ชุดเขียวนอก `mobile_v2/` · หน้าที่ใช้ไฟล์ร่วมกับ PC / แบบเดิมยังเป็นสีเดิม · แก้หน้าจอแล้วต้องแก้คู่มือ `docs/manual/new-*-manual` ด้วย
 
 **ข้อยกเว้น: หน้าเว็บสาธารณะ** (`/public`, `PublicSchoolWebPage.tsx`) ใช้ชุดสี / ฟอนต์ตามแบบ `webschool.html` (สี `surface-*` `primary-*` `secondary-*` ฯลฯ ใน `tailwind.config.js`, ฟอนต์ Noto Sans Thai / Prompt, ไอคอน Material Symbols) ใช้ได้เฉพาะหน้านี้ หน้าอื่นของ web ยังใช้ `brand` + Sarabun
 
