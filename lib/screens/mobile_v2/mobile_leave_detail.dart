@@ -1,14 +1,9 @@
-/// รายละเอียดใบลา (มือถือ mobile_v2) — จัดหมวดหมู่ให้ชัดเจนและสบายตา
+/// รายละเอียดใบลาของแบบใหม่ (mobile_v2)
 ///
-/// หมวดหมู่ในหน้านี้:
-///   1) การ์ดสรุปสถานะและผู้ยื่นใบลา
-///   2) หมวดรายละเอียดวันลาและเหตุผล
-///   3) หมวดเอกสารและการจัดการ (ดู/พิมพ์ใบลา · แก้ไขใบลา)
-///   4) หมวดการพิจารณาสำหรับผู้ดูแลระบบ (อนุมัติ / ส่งกลับ / ลบ)
+/// สถานะ + ข้อมูลใบลา → ปุ่มของผู้ลา (แก้ไข / ส่งใหม่ / ยกเลิก) → ปุ่มพิจารณาของแอดมิน
 library;
 
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../services/firebase_service.dart';
@@ -17,7 +12,8 @@ import 'leave_actions.dart';
 import 'menu_access.dart';
 import 'mobile_pages.dart';
 import '../../utils/leave_permissions.dart';
-import '../../theme/app_tokens.dart';
+import 'theme/m_tokens.dart';
+import 'widgets/m_confirm.dart';
 
 class MobileLeaveDetail extends StatefulWidget {
   final Map<String, dynamic> leave;
@@ -56,65 +52,18 @@ class _MobileLeaveDetailState extends State<MobileLeaveDetail> {
       if (!mounted) return;
       _changed = true;
       ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(message), backgroundColor: AppColors.text));
+          SnackBar(content: Text(message), backgroundColor: MColors.text));
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('ทำรายการไม่สำเร็จ: $e'), backgroundColor: AppColors.negative));
+          content: Text('ทำรายการไม่สำเร็จ: $e'), backgroundColor: MColors.negative));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<bool> _confirm(String title, String message, String action,
-      {Color color = mobileAccent}) async {
-    final ok = await showModalBottomSheet<bool>(
-      context: context,
-      showDragHandle: true,
-      backgroundColor: Colors.white,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(title,
-                  style: GoogleFonts.sarabun(
-                      fontSize: 18, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 6),
-              Text(message,
-                  style: GoogleFonts.sarabun(fontSize: 14, color: mobileMuted)),
-              const SizedBox(height: 16),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                    backgroundColor: color,
-                    minimumSize: const Size.fromHeight(48),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12))),
-                onPressed: () => Navigator.pop(ctx, true),
-                child: Text(action,
-                    style: GoogleFonts.sarabun(
-                        fontSize: 16, fontWeight: FontWeight.w600)),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('ยกเลิก'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    return ok == true;
-  }
-
   Future<void> _approve() async {
-    if (!await _confirm('อนุมัติใบลา',
-        'อนุมัติใบลาของ ${_leave['fullName']} และออกเลขรับ', 'อนุมัติ',
-        color: AppColors.accent)) {
-      return;
-    }
+    if (!await confirmApprove(context, _leave)) return;
     await _run(() async {
       final number = await LeaveActions.approve(_id);
       setState(() => _leave = {
@@ -127,39 +76,40 @@ class _MobileLeaveDetailState extends State<MobileLeaveDetail> {
   }
 
   Future<void> _return() async {
-    if (!await _confirm(
-        'ไม่อนุมัติ',
-        'ส่งใบลากลับเป็น "ยังไม่ส่ง" ให้ ${_leave['fullName']} แก้ไขแล้วส่งใหม่',
-        'ไม่อนุมัติ',
-        color: AppColors.negative)) {
-      return;
-    }
+    if (!await confirmReturn(context, _leave)) return;
     await _run(() async {
       await LeaveActions.returnToApplicant(_id);
       setState(() => _leave = {..._leave, 'status': LeaveStatus.returnTo});
-      return 'ส่งกลับให้แก้ไขแล้ว';
+      return 'ไม่อนุมัติแล้ว ผู้ลาแก้ไขแล้วส่งใหม่ได้';
     });
   }
 
-  Future<void> _delete() async {
-    if (!await _confirm('ลบใบลา',
-        'ลบใบลาของ ${_leave['fullName']} ถาวร กู้คืนไม่ได้', 'ลบ',
-        color: AppColors.negative)) {
+  /// เจ้าของ = "ยกเลิกใบลา" · แอดมินกับใบของคนอื่น = "ลบใบลา" (ลบถาวรเหมือนกัน)
+  Future<void> _delete({required bool own}) async {
+    final verb = own ? 'ยกเลิกใบลา' : 'ลบใบลา';
+    if (!await mConfirm(context,
+        title: '$verbนี้?',
+        message: own
+            ? '${_leave['leaveType']} ${leaveRangeText(_leave)} จะถูกลบถาวร กู้คืนไม่ได้'
+            : 'ใบลาของ ${_leave['fullName']} จะถูกลบถาวร กู้คืนไม่ได้',
+        action: verb,
+        color: MColors.negative,
+        dismiss: 'ไม่ใช่ตอนนี้')) {
       return;
     }
     setState(() => _busy = true);
     try {
       await LeaveActions.delete(_leave);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('ลบใบลาแล้ว'), backgroundColor: AppColors.text));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(own ? 'ยกเลิกใบลาแล้ว' : 'ลบใบลาแล้ว')));
       _changed = true;
       _close();
     } catch (e) {
       if (!mounted) return;
       setState(() => _busy = false);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('ลบไม่สำเร็จ: $e'), backgroundColor: AppColors.negative));
+          content: Text('$verbไม่สำเร็จ: $e'), backgroundColor: MColors.negative));
     }
   }
 
@@ -182,263 +132,149 @@ class _MobileLeaveDetailState extends State<MobileLeaveDetail> {
   Widget build(BuildContext context) {
     final status = LeaveStatus.of(_leave);
     final group = LeaveStatus.group(status);
-    final canEdit = _isAdmin ||
-        LeavePermissions.canModify(_leave,
-            role: widget.access.userRole, myName: widget.access.currentUser);
-    final start = FirebaseService.formatThaiDate(_leave['startDate']);
-    final end = FirebaseService.formatThaiDate(_leave['endDate']);
-    final medical = (_leave['medicalCertificate'] ?? '').toString();
-    final halfDay = _leave['isHalfDay'] == true
-        ? (_leave['halfDayPeriod'] == 'afternoon' ? 'ครึ่งวันบ่าย' : 'ครึ่งวันเช้า')
-        : 'เต็มวัน';
+    final own = LeavePermissions.isOwn(_leave, myName: widget.access.currentUser);
+    final canEdit = LeavePermissions.canModify(_leave,
+        role: widget.access.userRole, myName: widget.access.currentUser);
+    final resubmit = own && status == LeaveStatus.returnTo;
+    final medical = (_leave['medicalCertificate'] ?? '').toString().trim();
     final receiveNumber = (_leave['receiveNumber'] ?? '').toString().trim();
+    final halfDay = _leave['isHalfDay'] == true
+        ? (_leave['halfDayPeriod'] == 'afternoon' ? ' ครึ่งบ่าย' : ' ครึ่งเช้า')
+        : '';
 
-    final rows = <(IconData, String, String)>[
-      (Icons.person_outline_rounded, 'ผู้ยื่นใบลา', (_leave['fullName'] ?? '-').toString()),
-      (Icons.category_outlined, 'ประเภทการลา', (_leave['leaveType'] ?? '-').toString()),
-      (Icons.calendar_month_rounded, 'ช่วงวันที่ลา', start == end ? start : '$start ถึง $end'),
-      (
-        Icons.schedule_rounded,
-        'จำนวนวันลา',
-        '${FirebaseService.formatLeaveDayCount(_leave['totalDays'])} วัน ($halfDay)'
-      ),
-      (Icons.notes_rounded, 'เหตุผลการลา', (_leave['reason'] ?? '').toString()),
-      (Icons.phone_outlined, 'เบอร์ติดต่อ', (_leave['phone'] ?? '').toString()),
-      if (receiveNumber.isNotEmpty)
-        (Icons.verified_outlined, 'เลขรับใบลา', receiveNumber),
+    final rows = <(String, String)>[
+      ('ผู้ลา', (_leave['fullName'] ?? '').toString()),
+      ('วันที่ลา', '${leaveRangeText(_leave)}$halfDay'),
+      ('เหตุผล', (_leave['reason'] ?? '').toString()),
+      ('เบอร์ติดต่อ', (_leave['phone'] ?? '').toString()),
+      ('เลขรับ', receiveNumber),
     ];
 
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _close();
-      },
-      child: Scaffold(
-        backgroundColor: mobileBg,
-        appBar: mobileAppBar('รายละเอียดใบลา'),
-        body: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-          children: [
-            // ── หมวดที่ 1: ข้อมูลใบลา ──
-            const MobileSectionHeader(
-              icon: Icons.assignment_outlined,
-              title: 'ข้อมูลการลา',
-            ),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: mobileLine),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      LeaveStatus.stamp(status, large: true),
-                      const Spacer(),
-                      if (receiveNumber.isNotEmpty)
-                        Text('เลขรับที่ $receiveNumber',
-                            style: AppText.figure(13,
-                                color: AppColors.textMuted,
-                                weight: FontWeight.w400)),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  const Divider(height: 1, color: AppColors.raised),
-                  const SizedBox(height: 8),
-                  for (final (icon, label, value) in rows)
-                    if (value.trim().isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 7),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Icon(icon, size: 17, color: mobileMuted),
-                            const SizedBox(width: 8),
-                            SizedBox(
-                              width: 96,
-                              child: Text(label,
-                                  style: GoogleFonts.sarabun(
-                                      fontSize: 13, color: mobileMuted)),
-                            ),
-                            Expanded(
-                              child: Text(value,
-                                  style: GoogleFonts.sarabun(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                      color: mobileInk)),
-                            ),
-                          ],
-                        ),
-                      ),
-                  if (medical.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: mobileAccent,
-                          side: const BorderSide(color: AppColors.line),
-                          backgroundColor: AppColors.page,
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                        ),
-                        onPressed: () => launchUrl(Uri.parse(medical),
-                            mode: LaunchMode.externalApplication),
-                        icon: const Icon(Icons.attach_file_rounded, size: 18),
-                        label: Text('เปิดดูไฟล์ใบรับรองแพทย์ที่แนบ',
-                            style: GoogleFonts.sarabun(
-                                fontWeight: FontWeight.w600)),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-
-            // ── หมวดที่ 2: เอกสารและการจัดการ ──
-            const SizedBox(height: 20),
-            const MobileSectionHeader(
-              icon: Icons.description_outlined,
-              title: 'เอกสารและการจัดการ',
-            ),
-            _action(
-              Icons.print_rounded,
-              'ดูใบลา / พิมพ์เอกสาร (PDF)',
-              'แสดงหน้าใบลาตามแม่แบบของโรงเรียน',
-              _busy ? null : _openDocument,
-            ),
-            if (canEdit)
-              _action(
-                Icons.edit_note_rounded,
-                'แก้ไขข้อมูลใบลา',
-                'ปรับปรุงวันที่ เหตุผล หรือเอกสารแนบ',
-                _busy ? null : _edit,
-              ),
-
-            // ── หมวดที่ 3: การอนุมัติสำหรับผู้ดูแลระบบ ──
-            if (_isAdmin) ...[
-              const SizedBox(height: 16),
-              const MobileSectionHeader(
-                icon: Icons.gavel_rounded,
-                title: 'การพิจารณาสำหรับผู้ดูแลระบบ',
-              ),
-              if (group != LeaveStatusGroup.approved)
-                Row(
+    return Theme(
+      data: buildMobileTheme(),
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _close();
+        },
+        child: Scaffold(
+          appBar: mobileAppBar('รายละเอียดใบลา'),
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+            children: [
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: mCardDecoration(),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.negative,
-                          backgroundColor: Colors.white,
-                          side: const BorderSide(color: AppColors.negativeSoft),
-                          minimumSize: const Size.fromHeight(50),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12)),
+                    LeaveStatus.stamp(status, large: true),
+                    const SizedBox(height: 12),
+                    Text(
+                        '${_leave['leaveType'] ?? ''} ${FirebaseService.formatLeaveDayCount(_leave['totalDays'])} วัน',
+                        style: MText.style(20, weight: FontWeight.w600)),
+                    const SizedBox(height: 8),
+                    for (final (label, value) in rows)
+                      if (value.trim().isNotEmpty) _row(label, value),
+                    if (medical.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: () => launchUrl(Uri.parse(medical),
+                              mode: LaunchMode.externalApplication),
+                          icon: const Icon(Icons.attach_file_rounded, size: 18),
+                          label: const Text('เปิดใบรับรองแพทย์'),
                         ),
-                        onPressed: _busy || group == LeaveStatusGroup.returned
-                            ? null
-                            : _return,
-                        icon: const Icon(Icons.reply_rounded, size: 18),
-                        label: Text('ไม่อนุมัติ',
-                            style: GoogleFonts.sarabun(
-                                fontSize: 16, fontWeight: FontWeight.w600)),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: AppColors.accent,
-                          minimumSize: const Size.fromHeight(50),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                        ),
-                        onPressed: _busy ? null : _approve,
-                        icon: _busy
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 2.5, color: Colors.white))
-                            : const Icon(Icons.check_circle_outline_rounded,
-                                size: 19),
-                        label: Text('อนุมัติใบลา',
-                            style: GoogleFonts.sarabun(
-                                fontSize: 16, fontWeight: FontWeight.w600)),
-                      ),
-                    ),
+                    ],
                   ],
                 ),
-              const SizedBox(height: 10),
-              Center(
-                child: TextButton.icon(
-                  style: TextButton.styleFrom(
-                      foregroundColor: AppColors.negative),
-                  onPressed: _busy ? null : _delete,
-                  icon: const Icon(Icons.delete_outline_rounded, size: 19),
-                  label: Text('ลบใบลานี้ถาวร',
-                      style: GoogleFonts.sarabun(fontWeight: FontWeight.w600)),
-                ),
               ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _action(
-      IconData icon, String label, String subtitle, VoidCallback? onTap) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Material(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: onTap,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: mobileLine),
-            ),
-            child: Row(
-              children: [
+              if (resubmit) ...[
+                const SizedBox(height: 12),
                 Container(
-                  width: 40,
-                  height: 40,
+                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: AppColors.raised,
-                    borderRadius: BorderRadius.circular(10),
+                    color: MColors.negativeSoft,
+                    borderRadius: BorderRadius.circular(MRadius.control),
                   ),
-                  child: Icon(icon, color: AppColors.textSecondary, size: 20),
+                  child: Text('ใบลานี้ไม่ได้รับอนุมัติ แก้ไขแล้วส่งใหม่ได้',
+                      style: MText.style(14, color: MColors.onNegativeSoft)),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(label,
-                          style: GoogleFonts.sarabun(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: mobileInk)),
-                      Text(subtitle,
-                          style: GoogleFonts.sarabun(
-                              fontSize: 12, color: mobileMuted)),
-                    ],
-                  ),
-                ),
-                const Icon(Icons.chevron_right_rounded, color: mobileMuted),
               ],
-            ),
+              const SizedBox(height: 16),
+              if (_isAdmin && group != LeaveStatusGroup.approved) ...[
+                _reviewButtons(group),
+                const SizedBox(height: 8),
+              ],
+              if (resubmit) ...[
+                FilledButton.icon(
+                  onPressed: _busy ? null : _edit,
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  label: const Text('แก้ไขแล้วส่งใหม่'),
+                ),
+                const SizedBox(height: 8),
+              ] else if (canEdit) ...[
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : _edit,
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  label: const Text('แก้ไขใบลา'),
+                ),
+                const SizedBox(height: 8),
+              ],
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _openDocument,
+                icon: const Icon(Icons.print_outlined, size: 18),
+                label: const Text('ดูใบลา / พิมพ์'),
+              ),
+              if (canEdit) ...[
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                      foregroundColor: MColors.negative,
+                      minimumSize: const Size.fromHeight(48)),
+                  onPressed: _busy ? null : () => _delete(own: own),
+                  icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                  label: Text(own ? 'ยกเลิกใบลา' : 'ลบใบลา'),
+                ),
+              ],
+            ],
           ),
         ),
       ),
     );
   }
+
+  Widget _row(String label, String value) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(width: 88, child: Text(label, style: MText.secondary)),
+            Expanded(child: Text(value, style: MText.body)),
+          ],
+        ),
+      );
+
+  Widget _reviewButtons(LeaveStatusGroup group) => Row(
+        children: [
+          Expanded(
+            child: OutlinedButton(
+              style:
+                  OutlinedButton.styleFrom(foregroundColor: MColors.negative),
+              onPressed:
+                  _busy || group == LeaveStatusGroup.returned ? null : _return,
+              child: const Text('ไม่อนุมัติ'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: FilledButton(
+              onPressed: _busy ? null : _approve,
+              child: Text(_busy ? 'กำลังบันทึก...' : 'อนุมัติ'),
+            ),
+          ),
+        ],
+      );
 }

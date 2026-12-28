@@ -1,40 +1,44 @@
-/// ฟอร์มส่งใบลา / แก้ไขใบลาสำหรับมือถือแบบใหม่ (mobile_v2)
-/// แยกออกจาก lib/screens/mobile/ เพื่อไม่ให้กระทบหน้าจอมือถือแบบเก่า
+/// ฟอร์มยื่นใบลา / แก้ไขใบลาของแบบใหม่ (mobile_v2)
 ///
-/// จัดระเบียบออกเป็น 3 หมวดหมู่ที่ชัดเจน:
-///   1) ข้อมูลผู้ยื่นและประเภทการลา
-///   2) ช่วงวันที่และระยะเวลาการลา
-///   3) เหตุผล เบอร์ติดต่อ และใบรับรองแพทย์
-/// พร้อมแถบปุ่มด้านล่างติดจอ (ดูตัวอย่างใบลา + ส่งใบลา)
+/// แถบเขียว (ชื่อ + วันลาที่ใช้ไป) → ประเภท → วันที่ → ช่วงเวลา → เหตุผล → ส่ง
+/// ส่งแล้วขึ้นแผ่นสรุป เลือกยื่นต่อหรือไปดูประวัติ
 library;
 
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../services/firebase_service.dart';
 import '../../services/official_trip_service.dart';
-import '../../widgets/thai_buddhist_calendar_widget.dart';
 import '../../utils/leave_days.dart';
-import '../../utils/profile_image.dart';
 import '../../utils/staff_status.dart';
 import '../../widgets/leave_form_page.dart';
 import '../../utils/leave_permissions.dart';
-import 'mobile_pages.dart';
-import '../../theme/app_tokens.dart';
+import 'leave_actions.dart';
+import 'leave_usage.dart';
+import 'theme/m_tokens.dart';
+import 'widgets/applicant_picker.dart';
+import 'widgets/leave_type_picker.dart';
+import 'widgets/leave_usage_card.dart';
+import 'widgets/m_date_picker.dart';
 
 class MobileLeaveFormV2 extends StatefulWidget {
   final Map<String, dynamic>? initialData;
-  final VoidCallback? onComplete;
+
+  /// บันทึกสำเร็จ (ใบใหม่หรือแก้ไข) — ให้หน้าอื่นโหลดข้อมูลใหม่
+  final VoidCallback onSaved;
+
+  /// ไปหน้าใบลา (หลังส่ง / บันทึกการแก้ไข / ยกเลิกการแก้ไข)
+  final VoidCallback onOpenLeaves;
 
   const MobileLeaveFormV2({
     super.key,
     this.initialData,
-    this.onComplete,
+    required this.onSaved,
+    required this.onOpenLeaves,
   });
 
   @override
@@ -46,7 +50,6 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
   final ScrollController _scrollController = ScrollController();
 
   final TextEditingController _reasonController = TextEditingController();
-  final TextEditingController _phoneController = TextEditingController();
   final TextEditingController _medicalLinkController = TextEditingController();
 
   String get _fiscalYearText =>
@@ -63,6 +66,34 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
   List<Map<String, dynamic>> _allUsers = [];
   List<String> _leaveTypeNames = [];
   String? _editRequestId;
+  bool _typesLoaded = false;
+
+  /// ชื่อคนที่ล็อกอินอยู่ (แอดมินอาจกำลังแก้ใบของคนอื่น)
+  String _loginName = '';
+
+  /// แก้ใบของตัวเองที่ไม่อนุมัติ = บันทึกแล้วส่งพิจารณาใหม่
+  bool get _isResubmit {
+    final leave = widget.initialData;
+    return leave != null &&
+        LeaveStatus.of(leave) == LeaveStatus.returnTo &&
+        LeavePermissions.isOwn(leave, myName: _loginName);
+  }
+  bool _linkMode = false;
+
+  LeaveUsage? _usage;
+  String _usageFor = '';
+  VoidCallback? _stopLive;
+
+  String get _userName => (_selectedUser?['fullName'] ?? '').toString().trim();
+
+  /// เบอร์จากข้อมูลบุคลากร (ใบลาไม่ได้เก็บเบอร์แยก)
+  String get _phone =>
+      (_selectedUser?['phone'] ?? _selectedUser?['phoneNumber'] ?? '')
+          .toString()
+          .trim();
+
+  static String get _currentFiscalYear =>
+      OfficialTripService.fiscalYearOf(DateTime.now()).toString();
 
   String? _attachedFileName;
   String? _attachedFileDataUrl;
@@ -79,6 +110,42 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
     }
     _loadUser();
     _loadSpecialDates();
+    _loadLeaveTypes();
+    _stopLive = _firebaseService.onLeavesChanged(_loadUsage);
+  }
+
+  /// วันลาที่ใช้ไปของผู้ที่เลือกอยู่
+  Future<void> _loadUsage() async {
+    final name = _userName;
+    if (name.isEmpty) return;
+    if (name != _usageFor && mounted) {
+      setState(() {
+        _usage = null;
+        _usageFor = name;
+      });
+    }
+    final leaves = await _firebaseService.getMyLeaveRequestsFromSupabase(name);
+    // เปลี่ยนคนระหว่างโหลด = ทิ้งผลเก่า
+    if (!mounted || name != _userName) return;
+    setState(() => _usage = LeaveUsage.of(leaves, _currentFiscalYear));
+  }
+
+  Future<void> _loadLeaveTypes() async {
+    List<String> names = const [];
+    try {
+      final types = await _firebaseService.getLeaveTypesRawFromSupabase();
+      names = types
+          .map((t) => (t['leaveName'] ?? t['Value'] ?? '').toString().trim())
+          .where((n) => n.isNotEmpty)
+          .toList();
+    } catch (e) {
+      debugPrint('โหลดประเภทการลาไม่สำเร็จ: $e');
+    }
+    if (!mounted) return;
+    setState(() {
+      _leaveTypeNames = names;
+      _typesLoaded = true;
+    });
   }
 
   /// วันหยุด / วันทำงานพิเศษ ใช้นับจำนวนวันลา (ตัวโหลดเดียวกับ app PC)
@@ -95,7 +162,6 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
     _editRequestId = data['requestId'];
     _selectedLeaveType = data['leaveType'];
     _reasonController.text = data['reason'] ?? '';
-    _phoneController.text = data['phone'] ?? '';
 
     final medicalLink = data['medicalCertificate']?.toString() ?? '';
     if (medicalLink.isNotEmpty) {
@@ -119,6 +185,7 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
         widget.initialData?['fullName'] ?? widget.initialData?['name'];
     final name = editName ?? prefs.getString('currentUser');
     final role = prefs.getString('userRole');
+    _loginName = prefs.getString('currentUser') ?? '';
     final cacheJson = prefs.getString('userFullDataJson');
 
     if (cacheJson != null && editName == null) {
@@ -129,9 +196,6 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
           setState(() {
             _selectedUser = cachedData;
             _userRole = role;
-            _phoneController.text =
-                (cachedData['phone'] ?? cachedData['phoneNumber'] ?? '')
-                    .toString();
           });
         } else {
           setState(() => _userRole = role);
@@ -142,17 +206,7 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
     } else {
       setState(() => _userRole = role);
     }
-
-    _firebaseService.getLeaveTypesRawFromSupabase().then((types) {
-      if (mounted) {
-        setState(() {
-          _leaveTypeNames = types
-              .map((t) => (t['leaveName'] ?? t['Value'] ?? '').toString())
-              .where((n) => n.isNotEmpty)
-              .toList();
-        });
-      }
-    });
+    _loadUsage();
 
     if (LeavePermissions.canFileForOthers(role)) {
       final teachersCache = prefs.getString('admin_teachers_list_cache');
@@ -174,9 +228,6 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
     if (loadedUserData != null && mounted) {
       setState(() {
         _selectedUser = loadedUserData;
-        _phoneController.text =
-            (loadedUserData['phone'] ?? loadedUserData['phoneNumber'] ?? '')
-                .toString();
       });
       await prefs.setString('userFullDataJson', jsonEncode(loadedUserData));
 
@@ -184,6 +235,7 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
       if (fullName != null && editName == null) {
         await prefs.setString('currentUser', fullName.toString());
       }
+      _loadUsage();
     }
   }
 
@@ -206,7 +258,7 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
   @override
   void dispose() {
     _reasonController.dispose();
-    _phoneController.dispose();
+    _stopLive?.call();
     _medicalLinkController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -218,8 +270,8 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
       final user = _allUsers.firstWhere((u) => u['fullName'] == fullName);
       setState(() {
         _selectedUser = user;
-        _phoneController.text = user['phone'] ?? user['phoneNumber'] ?? '';
       });
+      _loadUsage();
     } catch (_) {}
   }
 
@@ -332,23 +384,34 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
-                  leading: const Icon(Icons.image_rounded, color: mobileAccent),
+                  leading: const Icon(Icons.image_rounded, color: MColors.accent),
                   title: Text('เลือกรูปภาพ (แนะนำ - เร็วที่สุด)',
-                      style: GoogleFonts.sarabun(fontWeight: FontWeight.w600)),
+                      style: MText.font(fontWeight: FontWeight.w600)),
                   onTap: () => Navigator.pop(ctx, 'img')),
               ListTile(
                   leading:
-                      const Icon(Icons.file_present_rounded, color: mobileAccent),
+                      const Icon(Icons.file_present_rounded, color: MColors.accent),
                   title: Text('เลือกไฟล์ PDF / อื่นๆ',
-                      style: GoogleFonts.sarabun(fontWeight: FontWeight.w600)),
+                      style: MText.font(fontWeight: FontWeight.w600)),
                   onTap: () => Navigator.pop(ctx, 'file')),
+              ListTile(
+                  leading: const Icon(Icons.link_rounded, color: MColors.accent),
+                  title: Text('วางลิงก์ไฟล์',
+                      style: MText.font(fontWeight: FontWeight.w600)),
+                  onTap: () => Navigator.pop(ctx, 'link')),
               const SizedBox(height: 8),
             ],
           ),
         ),
       );
+      if (!mounted) return;
 
-      if (choice == 'img') {
+      if (choice == 'link') {
+        setState(() {
+          _clearAttachment();
+          _linkMode = true;
+        });
+      } else if (choice == 'img') {
         final XFile? image = await picker.pickImage(
           source: ImageSource.gallery,
           maxWidth: 1200,
@@ -363,6 +426,7 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
                 "data:image/${image.name.split('.').last};base64,${base64Encode(bytes)}";
             _attachedFileType = image.name.split('.').last;
             _medicalLinkController.clear();
+            _linkMode = false;
           });
         }
       } else if (choice == 'file') {
@@ -380,6 +444,7 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
                 "data:${_getFileMimeType(file.extension)};base64,${base64Encode(file.bytes!)}";
             _attachedFileType = file.extension;
             _medicalLinkController.clear();
+            _linkMode = false;
           });
         }
       }
@@ -387,6 +452,14 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
       debugPrint("Error picking file: $e");
       _showError("ไม่สามารถเลือกไฟล์ได้: $e");
     }
+  }
+
+  void _clearAttachment() {
+    _attachedFileName = null;
+    _attachedFileDataUrl = null;
+    _attachedFileType = null;
+    _medicalLinkController.clear();
+    _linkMode = false;
   }
 
   String _getFileMimeType(String? ext) {
@@ -405,14 +478,16 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
 
   Future<void> _submitForm() async {
     HapticFeedback.mediumImpact();
-    if (_selectedUser == null ||
-        _selectedLeaveType == null ||
-        _selectedLeaveType == '---เลือก---') {
-      _showError("กรุณาเลือกบุคลากรและประเภทการลา");
+    if (_selectedUser == null) {
+      _showError("กรุณาเลือกบุคลากร");
+      return;
+    }
+    if (_selectedLeaveType == null) {
+      _showError("กรุณาเลือกประเภทการลา");
       return;
     }
 
-    if (_reasonController.text.isEmpty) {
+    if (_reasonController.text.trim().isEmpty) {
       _showError("กรุณาระบุเหตุผลการลา");
       return;
     }
@@ -491,13 +566,18 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
         'isHalfDay': _isHalfDayActive,
         'halfDayPeriod': _isHalfDayActive ? _halfDayPeriod : '',
         'reason': _reasonController.text,
-        'phone': _phoneController.text,
+        'phone': _phone,
         'medicalCertificate': finalMedicalUrl,
         'year': _fiscalYearText,
       };
 
+      var resubmitted = false;
       if (_editRequestId != null) {
-        await _firebaseService.updateLeaveRequest(_editRequestId!, data);
+        if (_isResubmit) {
+          resubmitted = await LeaveActions.resubmit(_editRequestId!, data);
+        } else {
+          await _firebaseService.updateLeaveRequest(_editRequestId!, data);
+        }
       } else {
         data['fullName'] = _selectedUser!['fullName'];
         data['position'] = _selectedUser!['position'];
@@ -513,22 +593,29 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
       }
 
       if (mounted) {
+        final editing = _editRequestId != null;
+        final title =
+            '$_selectedLeaveType · ${_formatLeaveDays(_calculatedTotalDays())} วัน';
+        final detail = '$_dateRangeText\n${_reasonController.text.trim()}';
+        setState(() => _isSubmitting = false);
+        widget.onSaved();
+        if (editing) {
+          ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                  content: Text(resubmitted
+                      ? 'ส่งใบลาใหม่แล้ว รอพิจารณา'
+                      : _isResubmit
+                          ? 'บันทึกแล้ว แต่ยังส่งพิจารณาใหม่ไม่ได้ กรุณาแจ้งผู้ดูแลระบบ'
+                          : 'บันทึกการแก้ไขแล้ว')));
+          widget.onOpenLeaves();
+          return;
+        }
         _resetForm();
-        _showSuccess(_editRequestId != null
-            ? "แก้ไขใบลาแล้ว"
-            : "ส่งใบลาแล้ว รอผู้บริหารพิจารณา");
-        _scrollController.animateTo(0,
-            duration: const Duration(milliseconds: 500), curve: Curves.easeOut);
-
-        Future.delayed(const Duration(milliseconds: 1200), () {
-          if (mounted) {
-            if (widget.onComplete != null) {
-              widget.onComplete!();
-            } else if (Navigator.canPop(context)) {
-              Navigator.pop(context);
-            }
-          }
-        });
+        _loadUsage();
+        final openLeaves = await _showSubmitted(title, detail);
+        if (!mounted) return;
+        if (_scrollController.hasClients) _scrollController.jumpTo(0);
+        if (openLeaves) widget.onOpenLeaves();
       }
     } catch (e) {
       _showError("เกิดข้อผิดพลาด: $e");
@@ -537,30 +624,22 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
     }
   }
 
-  Future<void> _showPremiumDatePicker(
-      DateTime initial, Function(DateTime) onPick) async {
-    showDialog(
-      context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.4),
-      builder: (context) => Center(
-        child: ThaiBuddhistCalendarWidget(
-          initialDate: initial,
-          firstDate: DateTime(DateTime.now().year - 5),
-          lastDate: DateTime(DateTime.now().year + 5),
-          onDateSelected: onPick,
-        ),
-      ),
-    );
+  Future<void> _pickDate(
+      String title, DateTime initial, ValueChanged<DateTime> onPick) async {
+    FocusScope.of(context).unfocus();
+    final picked = await showMobileDatePicker(context,
+        title: title,
+        initial: initial,
+        holidays: _holidayKeys,
+        workingDays: _specialWorkingKeys);
+    if (picked != null && mounted) onPick(picked);
   }
 
   void _resetForm() {
     setState(() {
       _selectedLeaveType = null;
       _reasonController.clear();
-      _medicalLinkController.clear();
-      _attachedFileName = null;
-      _attachedFileDataUrl = null;
-      _attachedFileType = null;
+      _clearAttachment();
       _startDate = DateTime.now();
       _endDate = DateTime.now();
       _isHalfDay = false;
@@ -573,43 +652,86 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
       content: Row(children: [
         const Icon(Icons.error_outline_rounded, color: Colors.white),
         const SizedBox(width: 8),
-        Expanded(child: Text(msg, style: GoogleFonts.sarabun()))
+        Expanded(child: Text(msg, style: MText.font()))
       ]),
-      backgroundColor: AppColors.negative,
+      backgroundColor: MColors.negative,
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       margin: const EdgeInsets.all(16),
     ));
   }
 
-  void _showSuccess(String msg) {
-    showDialog(
+  /// แผ่นสรุปหลังส่งใบลา — คืน true = ไปดูประวัติการลา
+  Future<bool> _showSubmitted(String title, String detail) async {
+    final result = await showModalBottomSheet<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Row(
-          children: [
-            const Icon(Icons.check_circle_rounded,
-                color: AppColors.positive, size: 28),
-            const SizedBox(width: 12),
-            Text("บันทึกแล้ว",
-                style: GoogleFonts.sarabun(fontWeight: FontWeight.w600)),
-          ],
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.check_circle_outline_rounded,
+                      size: 28, color: MColors.positive),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text('ส่งใบลาแล้ว',
+                        style: MText.style(20, weight: FontWeight.w600)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: MColors.low,
+                  borderRadius: BorderRadius.circular(MRadius.control),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: MText.title),
+                    Text(detail,
+                        maxLines: 4,
+                        overflow: TextOverflow.ellipsis,
+                        style: MText.secondary),
+                    const SizedBox(height: 8),
+                    const MStatusPill('รอพิจารณา', tone: MTone.pending),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('ยื่นใบลาต่อ')),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text('ดูประวัติการลา')),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
-        content: Text(msg,
-            style: GoogleFonts.sarabun(
-                fontSize: 16, color: AppColors.textSecondary)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text("ตกลง",
-                style: GoogleFonts.sarabun(
-                    fontWeight: FontWeight.w600, color: mobileAccent)),
-          )
-        ],
       ),
     );
+    return result ?? false;
   }
+
+  String get _dateRangeText => _isSameCalendarDay(_startDate, _endDate)
+      ? _shortThaiDate(_startDate)
+      : '${_shortThaiDate(_startDate)} – ${_shortThaiDate(_endDate)}';
 
   static String _shortThaiDate(DateTime d) {
     const months = [
@@ -640,7 +762,7 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
       'startDate': _formatDate(_startDate),
       'endDate': _formatDate(_endDate),
       'totalDays': _calculatedTotalDays(),
-      'phone': _phoneController.text,
+      'phone': _phone,
       'year': _fiscalYearText,
       'timestamp':
           widget.initialData?['timestamp'] ?? DateTime.now().toIso8601String(),
@@ -682,669 +804,386 @@ class _MobileLeaveFormV2State extends State<MobileLeaveFormV2> {
 
   @override
   Widget build(BuildContext context) {
-    final bool isAdmin = LeavePermissions.canFileForOthers(_userRole);
+    final forOthers = LeavePermissions.canFileForOthers(_userRole);
+    final editing = _editRequestId != null;
+    final days = _calculatedTotalDays();
 
-    return Material(
-      color: mobileBg,
+    return SingleChildScrollView(
+      controller: _scrollController,
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: SingleChildScrollView(
-              controller: _scrollController,
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // ── หมวดที่ 1: ผู้ยื่นและประเภทการลา ──
-                  const MobileSectionHeader(
-                    icon: Icons.person_pin_rounded,
-                    title: '1. ข้อมูลผู้ยื่นและประเภทการลา',
-                  ),
-                  _categoryCard(
-                    children: [
-                      if (isAdmin) ...[
-                        _buildFieldLabel("เลือกบุคลากร (สำหรับผู้ดูแลระบบ)"),
-                        _allUsers.isEmpty
-                            ? const Center(
-                                child: Padding(
-                                    padding: EdgeInsets.all(8.0),
-                                    child: CircularProgressIndicator(
-                                        strokeWidth: 2)))
-                            : _buildSearchableDropdown(
-                                _allUsers
-                                    .where(StaffStatus.isListed)
-                                    .map((u) => u['fullName']?.toString() ?? '')
-                                    .toList(),
-                                (val) => _fetchUserData(val),
-                                initialValue:
-                                    _selectedUser?['fullName']?.toString(),
-                                enabled: _editRequestId == null,
-                              ),
-                        if (_selectedUser != null) ...[
-                          const SizedBox(height: 10),
-                          _buildUserInfoTag(),
-                        ],
-                      ] else ...[
-                        _buildApplicantSummaryCard(),
+          if (editing) ...[_editBanner(), const SizedBox(height: 16)],
+          LeaveUsageCard(
+            name: _userName,
+            subtitle: _selectedUser == null ? '' : _selectedUserSummary,
+            imageUrl: _selectedUser?['profileImage']?.toString(),
+            fiscalYear: _currentFiscalYear,
+            usage: _usage,
+          ),
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: mCardDecoration(),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (forOthers) ...[
+                  _label('ผู้ลา (แอดมินยื่นแทนได้)'),
+                  if (_allUsers.isEmpty)
+                    const LinearProgressIndicator(minHeight: 2)
+                  else
+                    ApplicantPicker(
+                      names: [
+                        for (final u in _allUsers)
+                          if (StaffStatus.isListed(u))
+                            u['fullName']?.toString() ?? ''
                       ],
-                      const SizedBox(height: 16),
-                      _buildFieldLabel("ประเภทการลา"),
-                      _buildDropdownField(
-                        _selectedLeaveType ?? '---เลือก---',
-                        ["---เลือก---", ..._leaveTypeNames],
-                        (val) => setState(() {
-                          _selectedLeaveType = val;
-                          if (_isMaternityLeave) {
-                            _isHalfDay = false;
-                            _endDate = _maternityEndDateFrom(_startDate);
-                          }
-                        }),
-                      ),
-                    ],
-                  ),
+                      selected: _userName == '---เลือก---' ? '' : _userName,
+                      enabled: !editing,
+                      onSelected: _fetchUserData,
+                    ),
+                  const SizedBox(height: 16),
+                ],
+                _label('ประเภทการลา'),
+                _typeField(),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _dateField('เริ่มวันที่', _startDate,
+                          Icons.calendar_today_rounded, _setStartDate),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _dateField('ถึงวันที่', _endDate,
+                          Icons.event_rounded, _setEndDate),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                if (!_isMaternityLeave) ...[
+                  _label('ช่วงเวลาการลา'),
+                  _periodSelector(),
+                  const SizedBox(height: 16),
+                ],
+                _daysSummary(days),
+                const SizedBox(height: 16),
+                _label('เหตุผลการลา'),
+                TextField(
+                  controller: _reasonController,
+                  minLines: 2,
+                  maxLines: 4,
+                  style: MText.body,
+                  decoration: const InputDecoration(
+                      hintText: 'เช่น มีไข้สูง ไปพบแพทย์'),
+                ),
+                const SizedBox(height: 16),
+                _label('ใบรับรองแพทย์ (ถ้ามี)'),
+                _attachmentField(),
+                const SizedBox(height: 16),
+                _phoneRow(),
+                const SizedBox(height: 20),
+                FilledButton.icon(
+                  onPressed: _isSubmitting ? null : _submitForm,
+                  icon: _isSubmitting
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                              color: MColors.accent, strokeWidth: 2))
+                      : Icon(editing ? Icons.save_outlined : Icons.send_rounded,
+                          size: 18),
+                  label: Text(_isSubmitting
+                      ? 'กำลังส่ง...'
+                      : editing
+                          ? (_isResubmit ? 'บันทึกและส่งใหม่' : 'บันทึกการแก้ไข')
+                          : 'ส่งใบลา'),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _openingPreview ? null : _openPreview,
+                  icon: const Icon(Icons.description_outlined, size: 18),
+                  label: const Text('ดูตัวอย่างใบลา'),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
-                  const SizedBox(height: 20),
+  Widget _label(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Text(text, style: MText.label),
+      );
 
-                  // ── หมวดที่ 2: ช่วงเวลาและจำนวนวันลา ──
-                  MobileSectionHeader(
-                    icon: Icons.date_range_rounded,
-                    title: '2. ช่วงเวลาและจำนวนวันลา',
-                    trailingText: 'ปีงบ $_fiscalYearText',
-                  ),
-                  _categoryCard(
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                _buildFieldLabel("ตั้งแต่วันที่"),
-                                _buildDatePickerField(
-                                  _shortThaiDate(_startDate),
-                                  () => _showPremiumDatePicker(
-                                      _startDate, _setStartDate),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                _buildFieldLabel("ถึงวันที่"),
-                                _buildDatePickerField(
-                                  _shortThaiDate(_endDate),
-                                  () => _showPremiumDatePicker(
-                                      _endDate, _setEndDate),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      _buildHalfDaySelector(),
-                      const SizedBox(height: 16),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 12),
-                        decoration: BoxDecoration(
-                          color: AppColors.positiveSoft,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: AppColors.positiveSoft),
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 34,
-                              height: 34,
-                              decoration: BoxDecoration(
-                                color: AppColors.positiveSoft,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: const Icon(Icons.event_available_rounded,
-                                  color: AppColors.positive, size: 19),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                "รวมจำนวนวันที่ลา",
-                                style: GoogleFonts.sarabun(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.positive,
-                                ),
-                              ),
-                            ),
-                            Text(
-                              "${_formatLeaveDays(_calculatedTotalDays())} วัน",
-                              style: GoogleFonts.sarabun(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.positive,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
+  /// กำลังแก้ใบเดิมอยู่ — ออกจากโหมดแก้ไขได้ตลอด
+  Widget _editBanner() => Container(
+        padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+        decoration: BoxDecoration(
+          color: MColors.pendingSoft,
+          borderRadius: BorderRadius.circular(MRadius.control),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.edit_outlined,
+                size: 18, color: MColors.onPendingSoft),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                  _isResubmit
+                      ? 'แก้ไขใบที่ไม่อนุมัติ แล้วส่งใหม่'
+                      : 'กำลังแก้ไขใบลาเดิม',
+                  style: MText.style(14,
+                      weight: FontWeight.w500, color: MColors.onPendingSoft)),
+            ),
+            TextButton(
+              style:
+                  TextButton.styleFrom(foregroundColor: MColors.onPendingSoft),
+              onPressed: _isSubmitting ? null : widget.onOpenLeaves,
+              child: const Text('ยกเลิก'),
+            ),
+          ],
+        ),
+      );
 
-                  const SizedBox(height: 20),
+  Widget _typeField() {
+    final current = _selectedLeaveType;
+    // ใบเก่าอาจเป็นประเภทที่โรงเรียนลบไปแล้ว ยังต้องแสดงให้เห็น
+    final types = [
+      ..._leaveTypeNames,
+      if (current != null &&
+          current.isNotEmpty &&
+          !_leaveTypeNames.contains(current))
+        current,
+    ];
+    if (types.isEmpty) {
+      if (!_typesLoaded) return const LinearProgressIndicator(minHeight: 2);
+      return OutlinedButton.icon(
+        onPressed: () {
+          setState(() => _typesLoaded = false);
+          _loadLeaveTypes();
+        },
+        icon: const Icon(Icons.refresh_rounded, size: 18),
+        label: const Text('โหลดประเภทการลาไม่ได้ แตะเพื่อลองใหม่'),
+      );
+    }
+    return LeaveTypePicker(
+      types: types,
+      selected: current,
+      onChanged: (t) {
+        HapticFeedback.selectionClick();
+        final wasMaternity = _isMaternityLeave;
+        setState(() {
+          _selectedLeaveType = t;
+          if (_isMaternityLeave) {
+            _isHalfDay = false;
+            _endDate = _maternityEndDateFrom(_startDate);
+          } else if (wasMaternity) {
+            // เลิกเลือกลาคลอด: ไม่ค้างช่วง 90 วันไว้กับประเภทอื่น
+            _endDate = _startDate;
+          }
+        });
+      },
+    );
+  }
 
-                  // ── หมวดที่ 3: เหตุผลและเอกสารแนบ ──
-                  const MobileSectionHeader(
-                    icon: Icons.edit_note_rounded,
-                    title: '3. เหตุผลและเอกสารแนบ',
-                  ),
-                  _categoryCard(
-                    children: [
-                      _buildFieldLabel("เหตุผลการลา"),
-                      _buildTextField(
-                        _reasonController,
-                        Icons.edit_note_rounded,
-                        maxLines: 3,
-                        hint: "ระบุเหตุผลการลา...",
-                      ),
-                      const SizedBox(height: 16),
-                      _buildFieldLabel("เบอร์โทรศัพท์ที่ติดต่อได้"),
-                      _buildTextField(
-                        _phoneController,
-                        Icons.phone_rounded,
-                        hint: "08x-xxxxxxx",
-                      ),
-                      const SizedBox(height: 16),
-                      _buildFieldLabel("แนบใบรับรองแพทย์ (ถ้ามี)"),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _buildTextField(
-                              _medicalLinkController,
-                              Icons.link_rounded,
-                              hint: "วางลิงก์หรือกดปุ่มแนบไฟล์...",
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          InkWell(
-                            onTap: _pickAndUploadMedicalCertificate,
-                            borderRadius: BorderRadius.circular(12),
-                            child: Container(
-                              height: 50,
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 14),
-                              decoration: BoxDecoration(
-                                color: AppColors.accentSoft,
-                                borderRadius: BorderRadius.circular(12),
-                                border:
-                                    Border.all(color: AppColors.line),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(Icons.upload_file_rounded,
-                                      color: mobileAccent, size: 20),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    'แนบไฟล์',
-                                    style: GoogleFonts.sarabun(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      color: mobileAccent,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (_attachedFileName != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 10),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: AppColors.positiveSoft,
-                              borderRadius: BorderRadius.circular(12),
-                              border:
-                                  Border.all(color: AppColors.positiveSoft),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.check_circle_rounded,
-                                    color: AppColors.positive, size: 16),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    "ไฟล์แนบ: $_attachedFileName",
-                                    style: GoogleFonts.sarabun(
-                                      color: AppColors.positive,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                GestureDetector(
-                                  onTap: () =>
-                                      setState(() => _attachedFileName = null),
-                                  child: const Icon(Icons.close_rounded,
-                                      color: AppColors.positive, size: 18),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                    ],
+  Widget _dateField(String label, DateTime value, IconData icon,
+      ValueChanged<DateTime> onPick) {
+    final radius = BorderRadius.circular(MRadius.control);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _label(label),
+        Material(
+          color: MColors.low,
+          shape: RoundedRectangleBorder(
+              borderRadius: radius,
+              side: const BorderSide(color: MColors.line)),
+          child: InkWell(
+            borderRadius: radius,
+            onTap: () => _pickDate(label, value, onPick),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              child: Row(
+                children: [
+                  Icon(icon, size: 18, color: MColors.accent),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(_shortThaiDate(value),
+                          style: MText.figure(14, weight: FontWeight.w400)),
+                    ),
                   ),
                 ],
               ),
             ),
-          ),
-
-          // ── แถบปุ่มด้านล่างติดจอ (ดูตัวอย่าง + ส่งใบลา) ──
-          Container(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(top: BorderSide(color: mobileLine)),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  flex: 2,
-                  child: SizedBox(
-                    height: 50,
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: mobileAccent,
-                        side: const BorderSide(color: AppColors.line),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12)),
-                      ),
-                      onPressed: _openingPreview ? null : _openPreview,
-                      icon: const Icon(Icons.description_outlined, size: 19),
-                      label: Text(
-                        'ดูตัวอย่าง',
-                        style: GoogleFonts.sarabun(
-                            fontSize: 14, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 3,
-                  child: SizedBox(
-                    height: 50,
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: mobileAccent,
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12)),
-                      ),
-                      onPressed: _isSubmitting ? null : _submitForm,
-                      icon: _isSubmitting
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                  color: Colors.white, strokeWidth: 2.5))
-                          : Icon(
-                              _editRequestId != null
-                                  ? Icons.save_rounded
-                                  : Icons.send_rounded,
-                              size: 19),
-                      label: Text(
-                        _editRequestId != null ? 'บันทึกการแก้ไข' : 'ส่งใบลา',
-                        style: GoogleFonts.sarabun(
-                            fontSize: 16, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _categoryCard({required List<Widget> children}) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: mobileLine),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: children,
-      ),
-    );
-  }
-
-  Widget _buildApplicantSummaryCard() {
-    if (_selectedUser == null) {
-      return Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: AppColors.page,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: mobileLine),
-        ),
-        child: Row(
-          children: [
-            const SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2)),
-            const SizedBox(width: 12),
-            Text("กำลังดึงข้อมูลผู้ยื่น...",
-                style: GoogleFonts.sarabun(color: mobileMuted)),
-          ],
-        ),
-      );
-    }
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: AppColors.page,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: mobileLine),
-      ),
-      child: Row(
-        children: [
-          ProfileAvatar(
-            imageUrl: _selectedUser?['profileImage'],
-            size: 42,
-            name: (_selectedUser?['fullName'] ?? '?').toString(),
-            backgroundColor: AppColors.accentSoft,
-            foregroundColor: mobileAccent,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _selectedUser?['fullName'] ?? '-',
-                  style: GoogleFonts.sarabun(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: mobileInk,
-                  ),
-                ),
-                Text(
-                  _selectedUserSummary,
-                  style: GoogleFonts.sarabun(
-                    fontSize: 12,
-                    color: mobileMuted,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildHalfDaySelector() {
-    final selectedMode = _isHalfDayActive ? _halfDayPeriod : 'full';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildFieldLabel('ช่วงเวลาการลา'),
-        Container(
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: AppColors.raised,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Row(
-            children: [
-              _buildLeaveDurationButton('full', 'เต็มวัน', selectedMode),
-              _buildLeaveDurationButton('morning', 'ครึ่งวันเช้า', selectedMode),
-              _buildLeaveDurationButton(
-                  'afternoon', 'ครึ่งวันบ่าย', selectedMode),
-            ],
           ),
         ),
       ],
     );
   }
 
-  Widget _buildLeaveDurationButton(
-      String value, String label, String selectedMode) {
-    final selected = selectedMode == value;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () {
-          setState(() {
-            if (_isMaternityLeave) {
-              _isHalfDay = false;
-              _endDate = _maternityEndDateFrom(_startDate);
-              return;
-            }
-            if (value == 'full') {
-              _isHalfDay = false;
-            } else {
-              _isHalfDay = true;
-              _halfDayPeriod = value;
-              _endDate = _startDate;
-            }
-          });
-        },
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 9),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: selected ? Colors.white : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
-            boxShadow: selected
-                ? [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.05),
-                      blurRadius: 4,
-                      offset: const Offset(0, 1),
-                    )
-                  ]
-                : null,
-          ),
-          child: Text(
-            label,
-            textAlign: TextAlign.center,
-            overflow: TextOverflow.ellipsis,
-            style: GoogleFonts.sarabun(
-              fontSize: 13,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w600,
-              color: selected ? mobileAccent : mobileMuted,
+  Widget _periodSelector() {
+    final mode = _isHalfDayActive ? _halfDayPeriod : 'full';
+    Widget segment(String value, String label) {
+      final on = mode == value;
+      return Expanded(
+        child: Semantics(
+          button: true,
+          selected: on,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              HapticFeedback.selectionClick();
+              setState(() {
+                _isHalfDay = value != 'full';
+                if (_isHalfDay) {
+                  _halfDayPeriod = value;
+                  _endDate = _startDate;
+                }
+              });
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 9),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: on ? MColors.card : Colors.transparent,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                    color: on ? MColors.line : Colors.transparent),
+              ),
+              child: Text(label,
+                  style: MText.label.copyWith(
+                      color: on ? MColors.accent : MColors.textSecondary)),
             ),
           ),
         ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: MColors.raised,
+        borderRadius: BorderRadius.circular(MRadius.control),
+      ),
+      child: Row(children: [
+        segment('full', 'เต็มวัน'),
+        segment('morning', 'ครึ่งเช้า'),
+        segment('afternoon', 'ครึ่งบ่าย'),
+      ]),
+    );
+  }
+
+  Widget _daysSummary(num days) {
+    // ช่วงที่เลือกเป็นวันหยุดทั้งหมด
+    final none = days == 0;
+    final color = none ? MColors.onPendingSoft : MColors.onPositiveSoft;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: none ? MColors.pendingSoft : MColors.positiveSoft,
+        borderRadius: BorderRadius.circular(MRadius.control),
+      ),
+      child: Row(
+        children: [
+          Icon(none ? Icons.info_outline_rounded : Icons.calculate_outlined,
+              size: 20, color: color),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+                none
+                    ? 'วันที่เลือกเป็นวันหยุด'
+                    : _isMaternityLeave
+                        ? 'จำนวนวันที่ลา (นับทุกวัน)'
+                        : 'จำนวนวันที่ลา',
+                style: MText.label.copyWith(color: color)),
+          ),
+          Text('${_formatLeaveDays(days)} วัน',
+              style: MText.figure(16, color: color)),
+        ],
       ),
     );
   }
 
-  Widget _buildUserInfoTag() {
+  Widget _attachmentField() {
+    if (_linkMode) {
+      return TextField(
+        controller: _medicalLinkController,
+        keyboardType: TextInputType.url,
+        style: MText.body,
+        decoration: InputDecoration(
+          hintText: 'วางลิงก์ไฟล์ที่นี่',
+          suffixIcon: IconButton(
+            tooltip: 'เอาออก',
+            onPressed: () => setState(_clearAttachment),
+            icon: const Icon(Icons.close_rounded, size: 18),
+          ),
+        ),
+      );
+    }
+    final name = _attachedFileName ??
+        (_medicalLinkController.text.trim().isEmpty
+            ? null
+            : 'มีไฟล์แนบเดิมแล้ว');
+    if (name == null) {
+      return OutlinedButton.icon(
+        onPressed: _pickAndUploadMedicalCertificate,
+        icon: const Icon(Icons.attach_file_rounded, size: 18),
+        label: const Text('แนบรูปหรือไฟล์'),
+      );
+    }
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.only(left: 12),
       decoration: BoxDecoration(
-        color: AppColors.accentSoft,
-        borderRadius: BorderRadius.circular(12),
+        color: MColors.accentSoft,
+        borderRadius: BorderRadius.circular(MRadius.control),
       ),
       child: Row(
         children: [
-          const Icon(Icons.info_outline, size: 17, color: mobileAccent),
+          const Icon(Icons.description_outlined,
+              size: 18, color: MColors.onAccentSoft),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              _selectedUserSummary,
-              style: GoogleFonts.sarabun(
-                fontSize: 12,
-                color: AppColors.accent,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+            child: Text(name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: MText.style(14, color: MColors.onAccentSoft)),
+          ),
+          IconButton(
+            tooltip: 'เอาออก',
+            onPressed: () => setState(_clearAttachment),
+            icon: const Icon(Icons.close_rounded,
+                size: 18, color: MColors.onAccentSoft),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildFieldLabel(String label) => Padding(
-        padding: const EdgeInsets.only(bottom: 6),
-        child: Text(
-          label,
-          style: GoogleFonts.sarabun(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: mobileMuted,
+  Widget _phoneRow() => Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.phone_outlined,
+              size: 18, color: MColors.textSecondary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('เบอร์ติดต่อ ${_phone.isEmpty ? 'ยังไม่ได้ระบุ' : _phone}',
+                    style: MText.body),
+                Text('ใช้เบอร์จากข้อมูลบุคลากร แก้ได้ที่หน้าบัญชี',
+                    style: MText.meta),
+              ],
+            ),
           ),
-        ),
-      );
-
-  Widget _buildTextField(
-    TextEditingController ctrl,
-    IconData icon, {
-    String hint = '',
-    int maxLines = 1,
-    FocusNode? focusNode,
-    bool enabled = true,
-    Widget? suffixIcon,
-  }) =>
-      TextField(
-        controller: ctrl,
-        maxLines: maxLines,
-        focusNode: focusNode,
-        enabled: enabled,
-        style: GoogleFonts.sarabun(
-            fontSize: 14,
-            color: enabled ? mobileInk : Colors.black54,
-            fontWeight: FontWeight.w500),
-        decoration: InputDecoration(
-          hintText: hint,
-          hintStyle:
-              GoogleFonts.sarabun(color: AppColors.textMuted, fontSize: 14),
-          prefixIcon: Icon(icon, size: 20, color: AppColors.textMuted),
-          suffixIcon: suffixIcon,
-          filled: true,
-          fillColor:
-              enabled ? AppColors.page : AppColors.raised,
-          border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: mobileLine)),
-          enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: mobileLine)),
-          disabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: mobileLine)),
-          focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: mobileAccent, width: 1.5)),
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-        ),
-      );
-
-  Widget _buildDropdownField(
-          String value, List<String> items, Function(String) onChanged) =>
-      Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-        decoration: BoxDecoration(
-          color: AppColors.page,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: mobileLine),
-        ),
-        child: DropdownButtonHideUnderline(
-          child: DropdownButton<String>(
-            value: value,
-            isExpanded: true,
-            icon: const Icon(Icons.keyboard_arrow_down_rounded,
-                color: mobileMuted),
-            style: GoogleFonts.sarabun(
-                fontSize: 14,
-                color: mobileInk,
-                fontWeight: FontWeight.w600),
-            dropdownColor: Colors.white,
-            borderRadius: BorderRadius.circular(12),
-            items: items
-                .map((i) => DropdownMenuItem(value: i, child: Text(i)))
-                .toList(),
-            onChanged: (v) => onChanged(v!),
-          ),
-        ),
-      );
-
-  Widget _buildDatePickerField(String value, VoidCallback onTap) => InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
-          decoration: BoxDecoration(
-            color: AppColors.page,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: mobileLine),
-          ),
-          child: Row(
-            children: [
-              const Icon(Icons.calendar_month_rounded,
-                  size: 18, color: mobileAccent),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  value,
-                  style: GoogleFonts.sarabun(
-                    fontSize: 14,
-                    color: mobileInk,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-
-  Widget _buildSearchableDropdown(
-    List<String> options,
-    Function(String) onSelected, {
-    String? initialValue,
-    bool enabled = true,
-  }) =>
-      Autocomplete<String>(
-        initialValue: TextEditingValue(
-            text: (initialValue != null && initialValue != '---เลือก---')
-                ? initialValue
-                : ''),
-        optionsBuilder: (v) {
-          if (!enabled) return const Iterable<String>.empty();
-          return options.where((o) => o.contains(v.text.trim()));
-        },
-        onSelected: (val) {
-          if (enabled) onSelected(val);
-        },
-        fieldViewBuilder: (ctx, ctrl, focus, onSub) => _buildTextField(
-          ctrl,
-          Icons.person_search_rounded,
-          hint: "ค้นหาชื่อบุคลากร...",
-          focusNode: focus,
-          enabled: enabled,
-          suffixIcon: Icon(
-            enabled ? Icons.arrow_drop_down : Icons.lock_outline,
-            color: mobileMuted,
-          ),
-        ),
+        ],
       );
 }

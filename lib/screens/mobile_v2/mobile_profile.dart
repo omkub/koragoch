@@ -11,24 +11,21 @@ library;
 import 'dart:convert';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../services/citizen_id_service.dart';
 import '../../services/firebase_service.dart';
-import '../login_screen.dart';
 import '../personnel_screen.dart';
-import '../mobile/mobile_password_reset_screen.dart';
 import '../user_management_screen.dart';
 import '../../utils/profile_image.dart';
 import '../../utils/school_info.dart';
-import '../../utils/web_platform.dart' as platform;
 import '../../widgets/install_app_button.dart';
 import '../../widgets/push_toggle_tile.dart';
+import 'mobile_logout.dart';
 import 'mobile_pages.dart';
-import '../../theme/app_tokens.dart';
+import 'theme/m_tokens.dart';
 
 class MobileProfileV2 extends StatefulWidget {
   const MobileProfileV2({super.key});
@@ -75,15 +72,6 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
     _usernameController.dispose();
     _citizenController.dispose();
     super.dispose();
-  }
-
-  Future<void> _clearSessionPrefs(SharedPreferences prefs) async {
-    await prefs.remove('isLoggedIn');
-    await prefs.remove('loginAt');
-    await prefs.remove('currentUser');
-    await prefs.remove('userRole');
-    await prefs.remove('userFullDataJson');
-    platform.clearBrowserSsoStorage();
   }
 
   Future<void> _loadUserAndData() async {
@@ -216,7 +204,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
     if (citizenProblem != null) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text('เลขบัตรประชาชน: $citizenProblem'),
-          backgroundColor: AppColors.negative));
+          backgroundColor: MColors.negative));
       return;
     }
 
@@ -258,7 +246,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text('บันทึกข้อมูลแล้ว'),
-          backgroundColor: AppColors.positive,
+          backgroundColor: MColors.positive,
           behavior: SnackBarBehavior.floating,
         ));
       }
@@ -266,7 +254,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text('เกิดข้อผิดพลาด: $e'),
-            backgroundColor: AppColors.negative));
+            backgroundColor: MColors.negative));
       }
     }
   }
@@ -340,7 +328,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
               content: Text('เปลี่ยนรูปโปรไฟล์แล้ว'),
-              backgroundColor: AppColors.positive));
+              backgroundColor: MColors.positive));
         }
       }
     } catch (e) {
@@ -360,62 +348,6 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
       );
     } finally {
       if (mounted) setState(() => _isUploadingImage = false);
-    }
-  }
-
-  Future<void> _logout() async {
-    // 'here' = ออกเฉพาะเครื่องนี้ · 'all' = ออกทุกเครื่อง (ใช้เมื่อสงสัยว่ามีคนเข้าแทน)
-    final String? choice = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text("ออกจากระบบ",
-            style: GoogleFonts.sarabun(fontWeight: FontWeight.w600)),
-        content: Text("คุณแน่ใจหรือไม่ว่าต้องการออกจากระบบบัญชีของคุณ?",
-            style: GoogleFonts.sarabun(fontSize: 14)),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context, null),
-              child:
-                  Text("ยกเลิก", style: GoogleFonts.sarabun(color: Colors.grey))),
-          TextButton(
-              onPressed: () => Navigator.pop(context, 'all'),
-              child: Text("ออกจากระบบทุกเครื่อง",
-                  style: GoogleFonts.sarabun(
-                      color: AppColors.negative,
-                      fontWeight: FontWeight.w600))),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.negative,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12))),
-            onPressed: () => Navigator.pop(context, 'here'),
-            child: Text("ยืนยัน",
-                style: GoogleFonts.sarabun(
-                    color: Colors.white, fontWeight: FontWeight.w600)),
-          ),
-        ],
-      ),
-    );
-
-    if (choice != null) {
-      final prefs = await SharedPreferences.getInstance();
-      await _clearSessionPrefs(prefs);
-
-      try {
-        await Supabase.instance.client.auth.signOut(
-            scope:
-                choice == 'all' ? SignOutScope.global : SignOutScope.local);
-      } catch (e) {
-        debugPrint('⚠️  ออกจากระบบ Supabase ไม่สำเร็จ: $e');
-      }
-      SchoolInfo.reset();
-
-      if (!mounted) return;
-      Navigator.pushAndRemoveUntil(
-          context,
-          MaterialPageRoute(builder: (context) => const LoginScreen()),
-          (route) => false);
     }
   }
 
@@ -497,7 +429,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
                 width: 96,
                 height: 96,
                 decoration: BoxDecoration(
-                  color: AppColors.raised,
+                  color: MColors.raised,
                   shape: BoxShape.circle,
                   border: Border.all(color: mobileLine, width: 2),
                 ),
@@ -510,7 +442,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
                           name: _currentUserName.isNotEmpty
                               ? _currentUserName
                               : '?',
-                          backgroundColor: AppColors.accentSoft,
+                          backgroundColor: MColors.accentSoft,
                           foregroundColor: mobileAccent,
                         ),
                 ),
@@ -538,7 +470,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
           Text(
             _currentUserName,
             textAlign: TextAlign.center,
-            style: GoogleFonts.sarabun(
+            style: MText.font(
               fontSize: 18,
               fontWeight: FontWeight.w600,
               color: mobileInk,
@@ -548,7 +480,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
           Text(
             dept,
             textAlign: TextAlign.center,
-            style: GoogleFonts.sarabun(
+            style: MText.font(
               fontSize: 13,
               color: mobileMuted,
               fontWeight: FontWeight.w500,
@@ -574,7 +506,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: AppColors.page,
+        color: MColors.page,
         borderRadius: BorderRadius.circular(999),
         border: Border.all(color: mobileLine),
       ),
@@ -585,7 +517,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
           const SizedBox(width: 5),
           Text(
             label,
-            style: GoogleFonts.sarabun(
+            style: MText.font(
               fontSize: 12,
               fontWeight: FontWeight.w600,
               color: mobileInk,
@@ -612,7 +544,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
             children: [
               Text(
                 "รายละเอียดบุคลากร",
-                style: GoogleFonts.sarabun(
+                style: MText.font(
                   fontSize: 14,
                   fontWeight: FontWeight.w600,
                   color: mobileInk,
@@ -621,10 +553,10 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
               FilledButton.tonalIcon(
                 style: FilledButton.styleFrom(
                   backgroundColor: _isEditing
-                      ? AppColors.positiveSoft
-                      : AppColors.accentSoft,
+                      ? MColors.positiveSoft
+                      : MColors.accentSoft,
                   foregroundColor:
-                      _isEditing ? AppColors.positive : mobileAccent,
+                      _isEditing ? MColors.positive : mobileAccent,
                   padding:
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   minimumSize: Size.zero,
@@ -643,7 +575,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
                     size: 16),
                 label: Text(
                   _isEditing ? "บันทึกข้อมูล" : "แก้ไขข้อมูล",
-                  style: GoogleFonts.sarabun(
+                  style: MText.font(
                       fontSize: 13, fontWeight: FontWeight.w600),
                 ),
               ),
@@ -718,11 +650,11 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
         Row(
           children: [
             const Icon(Icons.lock_outline_rounded,
-                size: 14, color: AppColors.textMuted),
+                size: 14, color: MColors.textMuted),
             const SizedBox(width: 6),
             Text(
               'รหัสผ่าน',
-              style: GoogleFonts.sarabun(
+              style: MText.font(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
                 color: mobileMuted,
@@ -737,7 +669,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
-              color: AppColors.page,
+              color: MColors.page,
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: mobileLine),
             ),
@@ -748,7 +680,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
                     'เปลี่ยนรหัส',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.sarabun(
+                    style: MText.font(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
                       color: mobileAccent,
@@ -814,8 +746,8 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
             if (mounted) {
               ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                 content: Text('เปลี่ยนรหัสผ่านแล้ว',
-                    style: GoogleFonts.sarabun()),
-                backgroundColor: AppColors.text,
+                    style: MText.font()),
+                backgroundColor: MColors.text,
                 behavior: SnackBarBehavior.floating,
               ));
             }
@@ -827,10 +759,10 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
                   controller: ctrl,
                   obscureText: true,
                   enabled: !isSaving,
-                  style: GoogleFonts.sarabun(fontSize: 14),
+                  style: MText.font(fontSize: 14),
                   decoration: InputDecoration(
                     labelText: label,
-                    labelStyle: GoogleFonts.sarabun(fontSize: 13),
+                    labelStyle: MText.font(fontSize: 13),
                     isDense: true,
                     border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(10)),
@@ -842,7 +774,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
             shape:
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
             title: Text('เปลี่ยนรหัสผ่าน',
-                style: GoogleFonts.sarabun(fontWeight: FontWeight.w600)),
+                style: MText.font(fontWeight: FontWeight.w600)),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -853,8 +785,8 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
                   Align(
                     alignment: Alignment.centerLeft,
                     child: Text(errorText!,
-                        style: GoogleFonts.sarabun(
-                            fontSize: 12, color: AppColors.negative)),
+                        style: MText.font(
+                            fontSize: 12, color: MColors.negative)),
                   ),
               ],
             ),
@@ -862,7 +794,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
               TextButton(
                 onPressed: isSaving ? null : () => Navigator.pop(ctx),
                 child: Text('ยกเลิก',
-                    style: GoogleFonts.sarabun(color: Colors.grey.shade600)),
+                    style: MText.font(color: MColors.textMuted)),
               ),
               ElevatedButton(
                 onPressed: isSaving ? null : submit,
@@ -880,7 +812,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
                             strokeWidth: 2, color: Colors.white))
                     : Text('บันทึก',
                         style:
-                            GoogleFonts.sarabun(fontWeight: FontWeight.w600)),
+                            MText.font(fontWeight: FontWeight.w600)),
               ),
             ],
           );
@@ -941,10 +873,10 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
       children: [
         Row(
           children: [
-            Icon(icon, size: 14, color: AppColors.textMuted),
+            Icon(icon, size: 14, color: MColors.textMuted),
             const SizedBox(width: 6),
             Text(label,
-                style: GoogleFonts.sarabun(
+                style: MText.font(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                     color: mobileMuted)),
@@ -955,13 +887,13 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
             ? TextField(
                 controller: ctrl,
                 keyboardType: keyboardType,
-                style: GoogleFonts.sarabun(
+                style: MText.font(
                     fontSize: 14,
                     color: mobileInk,
                     fontWeight: FontWeight.w600),
                 decoration: InputDecoration(
                   filled: true,
-                  fillColor: AppColors.page,
+                  fillColor: MColors.page,
                   border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
                       borderSide: const BorderSide(color: mobileLine)),
@@ -975,7 +907,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
             : Padding(
                 padding: const EdgeInsets.only(left: 20),
                 child: Text(shown.isEmpty ? "-" : shown,
-                    style: GoogleFonts.sarabun(
+                    style: MText.font(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
                         color: mobileInk)),
@@ -991,10 +923,10 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
         Row(
           children: [
             const Icon(Icons.military_tech_outlined,
-                size: 14, color: AppColors.textMuted),
+                size: 14, color: MColors.textMuted),
             const SizedBox(width: 6),
             Text("วิทยฐานะ",
-                style: GoogleFonts.sarabun(
+                style: MText.font(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                     color: mobileMuted)),
@@ -1005,7 +937,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
             ? Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 decoration: BoxDecoration(
-                    color: AppColors.page,
+                    color: MColors.page,
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: mobileLine)),
                 child: DropdownButtonHideUnderline(
@@ -1014,7 +946,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
                         ? _selectedAcademicStanding
                         : _academicsList.first,
                     isExpanded: true,
-                    style: GoogleFonts.sarabun(
+                    style: MText.font(
                         fontSize: 14,
                         color: mobileInk,
                         fontWeight: FontWeight.w600),
@@ -1029,7 +961,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
             : Padding(
                 padding: const EdgeInsets.only(left: 20),
                 child: Text(_selectedAcademicStanding ?? "-",
-                    style: GoogleFonts.sarabun(
+                    style: MText.font(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
                         color: mobileInk)),
@@ -1045,10 +977,10 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
       children: [
         Row(
           children: [
-            Icon(icon, size: 14, color: AppColors.textMuted),
+            Icon(icon, size: 14, color: MColors.textMuted),
             const SizedBox(width: 6),
             Text(label,
-                style: GoogleFonts.sarabun(
+                style: MText.font(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                     color: mobileMuted)),
@@ -1059,17 +991,17 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
             ? Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 decoration: BoxDecoration(
-                    color: AppColors.page,
+                    color: MColors.page,
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: mobileLine)),
                 child: DropdownButtonHideUnderline(
                   child: DropdownButton<String>(
                     value: items.contains(value) ? value : null,
                     hint: Text("---เลือก---",
-                        style: GoogleFonts.sarabun(
-                            fontSize: 14, color: Colors.grey)),
+                        style: MText.font(
+                            fontSize: 14, color: MColors.textMuted)),
                     isExpanded: true,
-                    style: GoogleFonts.sarabun(
+                    style: MText.font(
                         fontSize: 14,
                         color: mobileInk,
                         fontWeight: FontWeight.w600),
@@ -1083,7 +1015,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
             : Padding(
                 padding: const EdgeInsets.only(left: 20),
                 child: Text((value != null && value.isNotEmpty) ? value : "-",
-                    style: GoogleFonts.sarabun(
+                    style: MText.font(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
                         color: mobileInk)),
@@ -1103,20 +1035,17 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
         children: [
           _buildAdminTile(
             icon: Icons.lock_reset_rounded,
-            iconColor: AppColors.textSecondary,
-            iconBg: AppColors.negativeSoft,
+            iconColor: MColors.textSecondary,
+            iconBg: MColors.negativeSoft,
             title: "อนุมัติรีเซ็ตรหัสผ่าน",
-            subtitle: "ตรวจสอบและออกรหัสชั่วคราวให้บุคลากร",
-            onTap: () => _openSubPage(
-              'อนุมัติรีเซ็ตรหัสผ่าน',
-              const MobilePasswordResetScreen(),
-            ),
+            subtitle: "อนุมัติแล้วใช้เลขท้ายบัตรประชาชน 6 หลักเข้าระบบ",
+            onTap: () => openPasswordResets(context),
           ),
-          const Divider(height: 1, color: AppColors.raised),
+          const Divider(height: 1, color: MColors.raised),
           _buildAdminTile(
             icon: Icons.manage_accounts_rounded,
-            iconColor: AppColors.textSecondary,
-            iconBg: AppColors.pendingSoft,
+            iconColor: MColors.textSecondary,
+            iconBg: MColors.pendingSoft,
             title: "จัดการระบบและผู้ใช้งาน",
             subtitle: "เพิ่ม/แก้ไขบุคลากร สิทธิ์เมนู และตั้งค่า",
             onTap: () => _openSubPage(
@@ -1124,11 +1053,11 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
               const UserManagementScreen(),
             ),
           ),
-          const Divider(height: 1, color: AppColors.raised),
+          const Divider(height: 1, color: MColors.raised),
           _buildAdminTile(
             icon: Icons.groups_rounded,
-            iconColor: AppColors.textSecondary,
-            iconBg: AppColors.positiveSoft,
+            iconColor: MColors.textSecondary,
+            iconBg: MColors.positiveSoft,
             title: "ทำเนียบบุคลากร",
             subtitle: "ดูรายชื่อแยกตามกลุ่มสาระการเรียนรู้",
             onTap: () => _openSubPage(
@@ -1172,7 +1101,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
                 children: [
                   Text(
                     title,
-                    style: GoogleFonts.sarabun(
+                    style: MText.font(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
                       color: mobileInk,
@@ -1180,7 +1109,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
                   ),
                   Text(
                     subtitle,
-                    style: GoogleFonts.sarabun(
+                    style: MText.font(
                       fontSize: 12,
                       color: mobileMuted,
                     ),
@@ -1200,7 +1129,7 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.negativeSoft),
+        border: Border.all(color: MColors.negativeSoft),
       ),
       child: ListTile(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -1208,23 +1137,23 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
           width: 36,
           height: 36,
           decoration: BoxDecoration(
-            color: AppColors.negativeSoft,
+            color: MColors.negativeSoft,
             borderRadius: BorderRadius.circular(10),
           ),
           child: const Icon(Icons.logout_rounded,
-              color: AppColors.negative, size: 19),
+              color: MColors.negative, size: 19),
         ),
         title: Text(
           'ออกจากระบบ',
-          style: GoogleFonts.sarabun(
+          style: MText.font(
             fontSize: 14,
             fontWeight: FontWeight.w600,
-            color: AppColors.negative,
+            color: MColors.negative,
           ),
         ),
         trailing:
-            const Icon(Icons.chevron_right_rounded, color: AppColors.negative),
-        onTap: _logout,
+            const Icon(Icons.chevron_right_rounded, color: MColors.negative),
+        onTap: () => mobileLogout(context),
       ),
     );
   }

@@ -4,25 +4,24 @@ library;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import '../attendance_screen.dart';
 import '../dashboard_screen.dart';
 import '../login_logs_screen.dart';
-import '../mobile/mobile_calendar_screen.dart';
+import '../mobile/mobile_password_reset_screen.dart';
 import '../official_trip_screen.dart';
 import '../personnel_screen.dart';
-import '../report_overview_screen.dart';
 import '../user_management_screen.dart';
-import '../../utils/school_info.dart';
-import '../../widgets/school_logo.dart';
-import '../../theme/app_tokens.dart';
+import 'menu_access.dart';
+import 'mobile_calendar.dart';
+import 'mobile_report_screen.dart';
+import 'theme/m_tokens.dart';
 
-const mobileInk = AppColors.text;
-const mobileMuted = AppColors.textMuted;
-const mobileAccent = AppColors.accent;
-const mobileBg = AppColors.page;
-const mobileLine = AppColors.line;
+const mobileInk = MColors.text;
+const mobileMuted = MColors.textMuted;
+const mobileAccent = MColors.accent;
+const mobileBg = MColors.page;
+const mobileLine = MColors.line;
 
 /// หมวดหมู่ของทางลัดในหน้าหลัก
 enum MobileShortcutGroup {
@@ -59,7 +58,7 @@ const mobileShortcuts = [
   MobileShortcut(10, 'ลงเวลา', Icons.fingerprint_rounded,
       subtitle: 'เข้า-ออกงาน'),
   MobileShortcut(8, 'ปฏิทิน', Icons.calendar_month_outlined,
-      subtitle: 'วันหยุด / กิจกรรม'),
+      subtitle: 'วันลา / วันหยุด'),
 
   // ── หมวดที่ 2: การบริหารและดูแลระบบ ──
   MobileShortcut(0, 'สรุปผล', Icons.pie_chart_outline_rounded,
@@ -68,9 +67,9 @@ const mobileShortcuts = [
       subtitle: 'สถิติรายคน', group: MobileShortcutGroup.management),
   MobileShortcut(5, 'บุคลากร', Icons.groups_outlined,
       subtitle: 'กลุ่มสาระ', group: MobileShortcutGroup.management),
-  MobileShortcut(4, 'จัดการระบบ', Icons.admin_panel_settings_outlined,
+  MobileShortcut(4, 'ผู้ใช้และตั้งค่าระบบ', Icons.admin_panel_settings_outlined,
       subtitle: 'ผู้ใช้ / ตั้งค่า', group: MobileShortcutGroup.management),
-  MobileShortcut(7, 'เข้าใช้งาน', Icons.verified_user_outlined,
+  MobileShortcut(7, 'ประวัติการเข้าใช้งาน', Icons.verified_user_outlined,
       subtitle: 'ประวัติล็อกอิน', group: MobileShortcutGroup.management),
 ];
 
@@ -94,9 +93,9 @@ class MobileSectionHeader extends StatelessWidget {
       padding: const EdgeInsets.only(left: 4, right: 4, bottom: 8),
       child: Row(
         children: [
-          Expanded(child: Text(title, style: AppText.section)),
+          Expanded(child: Text(title, style: MText.section)),
           if (trailingText != null && trailingText!.isNotEmpty)
-            Text(trailingText!, style: AppText.figure(12, color: AppColors.textMuted, weight: FontWeight.w400)),
+            Text(trailingText!, style: MText.figure(12, color: MColors.textMuted, weight: FontWeight.w400)),
         ],
       ),
     );
@@ -104,22 +103,30 @@ class MobileSectionHeader extends StatelessWidget {
 }
 
 /// เปิดเมนูรองแบบเลื่อนเข้า (ปัดขอบซ้ายเพื่อย้อนกลับได้)
-Future<void> openMobileMenu(BuildContext context, MobileShortcut s) {
+Future<void> openMobileMenu(
+    BuildContext context, MobileShortcut s, MenuAccess access) {
   return Navigator.of(context).push(CupertinoPageRoute(
     builder: (ctx) => MobileSubPage(
       title: s.label,
-      child: _pageFor(ctx, s.menu),
+      child: _pageFor(s.menu, access),
     ),
   ));
 }
 
+/// หน้าอนุมัติคำขอลืมรหัสผ่าน — มีแถบหัวของตัวเอง ไม่ครอบด้วย MobileSubPage ซ้ำ
+Future<void> openPasswordResets(BuildContext context) =>
+    Navigator.of(context).push(CupertinoPageRoute(
+        builder: (_) => const MobilePasswordResetScreen()));
+
 /// หน้าของแต่ละเมนู — ไม่มีชื่อหน้า / ปุ่มย้อนกลับซ้ำกับแถบหัวของ MobileSubPage
-Widget _pageFor(BuildContext context, int menu) {
+Widget _pageFor(int menu, MenuAccess access) {
   switch (menu) {
     case 0:
       return const DashboardScreen();
     case 1:
-      return const ReportOverviewScreen(appStyle: true);
+      return Theme(
+          data: buildMobileTheme(),
+          child: MobileReportScreen(currentUser: access.currentUser));
     case 4:
       // ไม่ส่ง onBack = ไม่มีปุ่มย้อนกลับซ้ำ (แถบหัวมีแล้ว)
       return const UserManagementScreen();
@@ -128,7 +135,7 @@ Widget _pageFor(BuildContext context, int menu) {
     case 7:
       return const LoginLogsScreen(appStyle: true);
     case 8:
-      return const MobileCalendarScreen(showHeader: false);
+      return Theme(data: buildMobileTheme(), child: const MobileCalendarV2());
     case 9:
       return const OfficialTripScreen(showHeader: false);
     case 10:
@@ -154,38 +161,15 @@ class MobileSubPage extends StatelessWidget {
   }
 }
 
-/// [showLogo] = โลโก้โรงเรียนของผู้ใช้หน้าชื่อหน้า (แถบหัวของแท็บหลักใน MobileShell)
-AppBar mobileAppBar(String title,
-    {List<Widget> actions = const [], bool showLogo = false}) {
-  final text = Text(title,
-      style: GoogleFonts.sarabun(
-          fontSize: 18, fontWeight: FontWeight.w600, color: mobileInk));
-  return AppBar(
-    backgroundColor: Colors.white,
-    surfaceTintColor: Colors.white,
-    foregroundColor: mobileInk,
-    elevation: 0,
-    scrolledUnderElevation: 0.5,
-    centerTitle: false,
-    titleSpacing: 16,
-    title: showLogo
-        ? Row(children: [
-            Container(
-              width: 32,
-              height: 32,
-              padding: const EdgeInsets.all(2),
-              decoration: BoxDecoration(
-                color: AppColors.page,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: mobileLine),
-              ),
-              child: SchoolLogo(dataUrl: SchoolInfo.logo, size: 26),
-            ),
-            const SizedBox(width: 10),
-            Flexible(child: text),
-          ])
-        : text,
-    actions: [...actions, const SizedBox(width: 4)],
-    shape: const Border(bottom: BorderSide(color: AppColors.line)),
-  );
-}
+/// แถบหัวของหน้ารอง: ปุ่มย้อนกลับ + ชื่อหน้า
+AppBar mobileAppBar(String title) => AppBar(
+      backgroundColor: MColors.card,
+      surfaceTintColor: Colors.transparent,
+      foregroundColor: MColors.text,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      centerTitle: false,
+      titleSpacing: 0,
+      title: Text(title, style: MText.style(18, weight: FontWeight.w600)),
+      shape: const Border(bottom: BorderSide(color: MColors.line)),
+    );
