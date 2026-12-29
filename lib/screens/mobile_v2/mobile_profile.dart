@@ -17,14 +17,14 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../services/citizen_id_service.dart';
 import '../../services/firebase_service.dart';
-import '../personnel_screen.dart';
-import '../user_management_screen.dart';
 import '../../utils/profile_image.dart';
 import '../../utils/school_info.dart';
 import '../../widgets/install_app_button.dart';
 import '../../widgets/push_toggle_tile.dart';
 import 'mobile_logout.dart';
 import 'mobile_pages.dart';
+import 'mobile_personnel.dart';
+import 'mobile_users.dart';
 import 'theme/m_tokens.dart';
 
 class MobileProfileV2 extends StatefulWidget {
@@ -1046,11 +1046,11 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
             icon: Icons.manage_accounts_rounded,
             iconColor: MColors.textSecondary,
             iconBg: MColors.pendingSoft,
-            title: "จัดการระบบและผู้ใช้งาน",
-            subtitle: "เพิ่ม/แก้ไขบุคลากร สิทธิ์เมนู และตั้งค่า",
+            title: "ผู้ใช้งาน",
+            subtitle: "เพิ่ม แก้ไข และตั้งสถานะบุคลากร",
             onTap: () => _openSubPage(
-              'จัดการระบบ',
-              const UserManagementScreen(),
+              'ผู้ใช้งาน',
+              const MobileUsers(),
             ),
           ),
           const Divider(height: 1, color: MColors.raised),
@@ -1058,11 +1058,11 @@ class _MobileProfileV2State extends State<MobileProfileV2> {
             icon: Icons.groups_rounded,
             iconColor: MColors.textSecondary,
             iconBg: MColors.positiveSoft,
-            title: "ทำเนียบบุคลากร",
+            title: "บุคลากร",
             subtitle: "ดูรายชื่อแยกตามกลุ่มสาระการเรียนรู้",
             onTap: () => _openSubPage(
-              'ทำเนียบบุคลากร',
-              const PersonnelScreen(),
+              'บุคลากร',
+              const MobilePersonnel(),
             ),
           ),
         ],

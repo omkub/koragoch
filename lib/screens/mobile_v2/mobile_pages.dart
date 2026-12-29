@@ -10,11 +10,11 @@ import '../dashboard_screen.dart';
 import '../login_logs_screen.dart';
 import '../mobile/mobile_password_reset_screen.dart';
 import '../official_trip_screen.dart';
-import '../personnel_screen.dart';
-import '../user_management_screen.dart';
 import 'menu_access.dart';
 import 'mobile_calendar.dart';
+import 'mobile_personnel.dart';
 import 'mobile_report_screen.dart';
+import 'mobile_users.dart';
 import 'theme/m_tokens.dart';
 
 const mobileInk = MColors.text;
@@ -67,8 +67,8 @@ const mobileShortcuts = [
       subtitle: 'สถิติรายคน', group: MobileShortcutGroup.management),
   MobileShortcut(5, 'บุคลากร', Icons.groups_outlined,
       subtitle: 'กลุ่มสาระ', group: MobileShortcutGroup.management),
-  MobileShortcut(4, 'ผู้ใช้และตั้งค่าระบบ', Icons.admin_panel_settings_outlined,
-      subtitle: 'ผู้ใช้ / ตั้งค่า', group: MobileShortcutGroup.management),
+  MobileShortcut(4, 'ผู้ใช้งาน', Icons.manage_accounts_outlined,
+      subtitle: 'เพิ่ม / แก้ไข', group: MobileShortcutGroup.management),
   MobileShortcut(7, 'ประวัติการเข้าใช้งาน', Icons.verified_user_outlined,
       subtitle: 'ประวัติล็อกอิน', group: MobileShortcutGroup.management),
 ];
@@ -128,10 +128,9 @@ Widget _pageFor(int menu, MenuAccess access) {
           data: buildMobileTheme(),
           child: MobileReportScreen(currentUser: access.currentUser));
     case 4:
-      // ไม่ส่ง onBack = ไม่มีปุ่มย้อนกลับซ้ำ (แถบหัวมีแล้ว)
-      return const UserManagementScreen();
+      return const MobileUsers();
     case 5:
-      return const PersonnelScreen();
+      return const MobilePersonnel();
     case 7:
       return const LoginLogsScreen(appStyle: true);
     case 8:

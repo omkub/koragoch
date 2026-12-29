@@ -6,7 +6,9 @@ library;
 import 'package:flutter/material.dart';
 
 import '../../services/firebase_service.dart';
+import 'mobile_pages.dart';
 import 'theme/m_tokens.dart';
+import 'widgets/m_load_error.dart';
 
 class MobileRounds extends StatefulWidget {
   const MobileRounds({super.key});
@@ -16,7 +18,8 @@ class MobileRounds extends StatefulWidget {
 }
 
 class _MobileRoundsState extends State<MobileRounds> {
-  late final _rounds = FirebaseService().getFiscalRounds();
+  late Future<List<Map<String, dynamic>>> _rounds =
+      FirebaseService().getFiscalRounds();
 
   @override
   Widget build(BuildContext context) {
@@ -25,8 +28,13 @@ class _MobileRoundsState extends State<MobileRounds> {
     return FutureBuilder(
       future: _rounds,
       builder: (_, snap) {
-        if (!snap.hasData) {
+        if (snap.connectionState != ConnectionState.done) {
           return const Center(child: CircularProgressIndicator());
+        }
+        if (snap.hasError) {
+          return MLoadError(
+              onRetry: () => setState(
+                  () => _rounds = FirebaseService().getFiscalRounds()));
         }
         final rounds = snap.data!;
         return ListView(
@@ -41,7 +49,13 @@ class _MobileRoundsState extends State<MobileRounds> {
                 child: Text('ไม่พบรอบปีงบประมาณ',
                     textAlign: TextAlign.center, style: MText.title),
               ),
-            for (final r in rounds)
+            for (final (i, r) in rounds.indexed) ...[
+              // หัวข้อปีงบ เมื่อขึ้นปีใหม่
+              if (i == 0 || '${rounds[i - 1]['year']}' != '${r['year']}')
+                Padding(
+                  padding: EdgeInsets.only(top: i == 0 ? 4 : 12),
+                  child: MobileSectionHeader(title: 'ปีงบ ${r['year']}'),
+                ),
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: _card(
@@ -49,6 +63,7 @@ class _MobileRoundsState extends State<MobileRounds> {
                     FirebaseService.isDateInRange(
                         today, '${r['startDate']}', '${r['endDate']}')),
               ),
+            ],
           ],
         );
       },
@@ -63,7 +78,7 @@ class _MobileRoundsState extends State<MobileRounds> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('ปีงบ ${r['year']} · รอบที่ ${r['round']}',
+                Text('รอบที่ ${r['round']}',
                     style: MText.title),
                 const SizedBox(height: 2),
                 Text(

@@ -12,6 +12,7 @@ Future<DateTime?> showMobileDatePicker(
   required DateTime initial,
   Set<String> holidays = const {},
   Set<String> workingDays = const {},
+  String note = 'ตัวเลขสีแดง = วันหยุด (ไม่นับเป็นวันลา ยกเว้นลาคลอด)',
 }) =>
     showModalBottomSheet<DateTime>(
       context: context,
@@ -21,7 +22,8 @@ Future<DateTime?> showMobileDatePicker(
           title: title,
           initial: initial,
           holidays: holidays,
-          workingDays: workingDays),
+          workingDays: workingDays,
+          note: note),
     );
 
 class _DateSheet extends StatefulWidget {
@@ -30,11 +32,15 @@ class _DateSheet extends StatefulWidget {
   final Set<String> holidays;
   final Set<String> workingDays;
 
+  /// คำอธิบายใต้ปฏิทิน ('' = ไม่แสดง)
+  final String note;
+
   const _DateSheet({
     required this.title,
     required this.initial,
     required this.holidays,
     required this.workingDays,
+    required this.note,
   });
 
   @override
@@ -62,9 +68,10 @@ class _DateSheetState extends State<_DateSheet> {
               onMonthChanged: (m) => setState(() => _month = m),
               onPick: (d) => Navigator.pop(context, d),
             ),
-            const SizedBox(height: 8),
-            Text('ตัวเลขสีแดง = วันหยุด (ไม่นับเป็นวันลา ยกเว้นลาคลอด)',
-                style: MText.meta),
+            if (widget.note.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(widget.note, style: MText.meta),
+            ],
           ],
         ),
       ),

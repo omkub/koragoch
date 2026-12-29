@@ -71,6 +71,16 @@
 - อนุมัติ → รหัสใน Auth = 6 หลักท้ายเลขบัตร + `Teachers.forgotPasswordStatus = 'cid_reset'` → เข้าระบบครั้งแรกต้องเลือก "ใช้ต่อ" / "ตั้งรหัสเอง" (app `_promptCidResetChoice` ใน `login_screen.dart` · แบบใหม่ `mobile_v2/widgets/m_login_sheets.dart`, web `CidPasswordChoice.tsx`) แล้วล้างสถานะ
 - Edge Function `password-reset` (request / approve / cancel / choose) · SQL `password_reset_requests.sql` · สถานะเดิม `waiting` / `reset_by_admin` + `clever-responder` เหลือไว้รองรับข้อมูลเก่าเท่านั้น
 
+## ผู้ใช้งาน / บุคลากร บน app มือถือแบบใหม่
+
+- หน้าของตัวเองใน `mobile_v2/` ไม่ใช้ `user_management_screen.dart` / `personnel_screen.dart` แล้ว (สองไฟล์นี้เหลือใช้ที่ app PC และแบบเดิม): `mobile_users.dart` → รายชื่อ `mobile_user_list.dart` → เมนูรายคน `mobile_user_actions.dart` → ฟอร์ม `mobile_user_form.dart` · `mobile_personnel.dart`
+- ⚠️ กติกามี 2 ชุดที่ต้องตรงกัน — แก้ที่หนึ่งต้องแก้อีกที่:
+  - บันทึกผู้ใช้: `_saveUser` ใน `user_management_screen.dart` ↔ `saveUserForm` ใน `mobile_v2/user_form_data.dart` (เทสต์ `test/mobile_user_form_test.dart`)
+  - ตัวกรอง / ลำดับรายชื่อผู้ใช้: `user_management_screen.dart` ↔ `mobile_v2/user_list_data.dart`
+  - จัดกลุ่มบุคลากร / ทำเนียบ: `personnel_screen.dart` ↔ `mobile_v2/personnel_data.dart`
+- ตำแหน่งบริหาร: เรียก `assignAdminPosition` **ก่อน** แก้ทะเบียน และห้ามเขียน `ตำแหน่งงานบริหาร` ลงทะเบียนเองเมื่อมีระบบประวัติ ไม่งั้นชื่อผู้ลงนามในใบลาเก่าจะผิด
+- ข้อมูลพื้นฐาน (`mobile_master_data.dart`) และรอบปีงบ (`mobile_rounds.dart`) บนมือถือแบบใหม่ **ดูได้อย่างเดียว** (เจ้าของสั่ง) · นำเข้าข้อมูล สิทธิ์ LINE วันหยุด ทำที่ app PC เท่านั้น
+
 ## SSO ระหว่าง app ↔ web (2 ทาง)
 
 ทั้งสองอยู่โดเมนเดียวกัน (`rbp-chanikarnn.web.app` และ `/central/`) ใช้ Supabase Auth ชุดเดียวกัน
