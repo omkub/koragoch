@@ -77,9 +77,10 @@
 - ⚠️ กติกามี 2 ชุดที่ต้องตรงกัน — แก้ที่หนึ่งต้องแก้อีกที่:
   - บันทึกผู้ใช้: `_saveUser` ใน `user_management_screen.dart` ↔ `saveUserForm` ใน `mobile_v2/user_form_data.dart` (เทสต์ `test/mobile_user_form_test.dart`)
   - ตัวกรอง / ลำดับรายชื่อผู้ใช้: `user_management_screen.dart` ↔ `mobile_v2/user_list_data.dart`
+  - เพิ่ม / แก้ / ลบข้อมูลพื้นฐาน: `user_management_screen.dart` ↔ `mobile_v2/master_data_edit.dart` (เทสต์ `test/mobile_master_data_test.dart`)
   - จัดกลุ่มบุคลากร / ทำเนียบ: `personnel_screen.dart` ↔ `mobile_v2/personnel_data.dart`
 - ตำแหน่งบริหาร: เรียก `assignAdminPosition` **ก่อน** แก้ทะเบียน และห้ามเขียน `ตำแหน่งงานบริหาร` ลงทะเบียนเองเมื่อมีระบบประวัติ ไม่งั้นชื่อผู้ลงนามในใบลาเก่าจะผิด
-- ข้อมูลพื้นฐาน (`mobile_master_data.dart`) และรอบปีงบ (`mobile_rounds.dart`) บนมือถือแบบใหม่ **ดูได้อย่างเดียว** (เจ้าของสั่ง) · นำเข้าข้อมูล สิทธิ์ LINE วันหยุด ทำที่ app PC เท่านั้น
+- ข้อมูลพื้นฐาน (`mobile_master_data.dart`) บนมือถือแบบใหม่: เพิ่ม / แก้ชื่อ / ลบได้**เฉพาะแอดมิน** (เจ้าของสั่ง) หมวดที่ใช้ร่วมทุกโรงเรียนเฉพาะส่วนกลาง · รอบปีงบ (`mobile_rounds.dart`) **ดูได้อย่างเดียว** · นำเข้าข้อมูล สิทธิ์ LINE วันหยุด ทำที่ app PC เท่านั้น
 
 ## SSO ระหว่าง app ↔ web (2 ทาง)
 

@@ -13,6 +13,15 @@ String userErrorText(Object e) {
         ? '${d['error']}'
         : 'เซิร์ฟเวอร์ตอบกลับผิดพลาด (${e.status})';
   }
-  if (e is PostgrestException) return e.message;
+  if (e is PostgrestException) {
+    // ข้อความไทยที่ฐานข้อมูลเขียนไว้เองแสดงตามเดิม แปลเฉพาะข้อความดิบ
+    if (!e.message.contains('violates')) return e.message;
+    return switch (e.code) {
+      '23503' => 'ยังมีข้อมูลอื่นใช้รายการนี้อยู่',
+      '23505' => 'ข้อมูลนี้มีอยู่แล้ว',
+      '42501' => 'ไม่มีสิทธิ์ทำรายการนี้',
+      _ => e.message,
+    };
+  }
   return e.toString().replaceFirst('Exception: ', '');
 }
