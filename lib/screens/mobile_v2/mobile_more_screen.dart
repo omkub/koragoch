@@ -71,8 +71,9 @@ class MobileMoreScreen extends StatelessWidget {
           onTap: () => Navigator.of(context).push(CupertinoPageRoute(
             builder: (_) => Theme(
                 data: buildMobileTheme(),
-                child: const MobileSubPage(
-                    title: 'ข้อมูลพื้นฐาน', child: MobileMasterData())),
+                child: MobileSubPage(
+                    title: 'ข้อมูลพื้นฐาน',
+                    child: MobileMasterData(isAdmin: access.isAdmin))),
           )),
         ),
       if (managing)
