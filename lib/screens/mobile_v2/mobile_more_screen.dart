@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import 'menu_access.dart';
 import 'mobile_logout.dart';
+import 'mobile_master_data.dart';
 import 'mobile_nav.dart';
 import 'mobile_pages.dart';
 import 'mobile_rounds.dart';
@@ -63,13 +64,26 @@ class MobileMoreScreen extends StatelessWidget {
               access.can(s.menu) &&
               !onNav.contains(s.menu))
             _shortcut(context, s),
+      if (!personalView && access.can(4))
+        MobileMenuRow(
+          label: 'ข้อมูลพื้นฐาน',
+          icon: Icons.storage_rounded,
+          onTap: () => Navigator.of(context).push(CupertinoPageRoute(
+            builder: (_) => Theme(
+                data: buildMobileTheme(),
+                child: const MobileSubPage(
+                    title: 'ข้อมูลพื้นฐาน', child: MobileMasterData())),
+          )),
+        ),
       if (managing)
         MobileMenuRow(
           label: 'รอบปีงบประมาณ',
           icon: Icons.date_range_outlined,
           onTap: () => Navigator.of(context).push(CupertinoPageRoute(
-            builder: (_) => const MobileSubPage(
-                title: 'รอบปีงบประมาณ', child: MobileRounds()),
+            builder: (_) => Theme(
+                data: buildMobileTheme(),
+                child: const MobileSubPage(
+                    title: 'รอบปีงบประมาณ', child: MobileRounds())),
           )),
         ),
       if (managing)
